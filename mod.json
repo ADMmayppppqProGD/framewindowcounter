@@ -1,0 +1,18 @@
+{
+	"geode": "6.0.0",
+	"gd": {
+		"win": "2.2091"
+	},
+	"id": "custom.frame_counter",
+	"name": "Frame Window Counter",
+	"version": "v1.0.0",
+	"developer": "ADMmayppppqPro",
+	"description": "Displays live frame and click timing data during gameplay.",
+	"dependencies": [
+		{
+			"id": "geode.node-ids",
+			"version": ">=1.24.0-beta.1",
+			"importance": "required"
+		}
+	]
+}
