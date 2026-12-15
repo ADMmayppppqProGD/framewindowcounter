@@ -204,6 +204,7 @@ class $modify(MyPlayLayer, PlayLayer) {
         } else {
             this->addChild(m_fields->m_counterLabel, 9999);
         }
+PlatformToolbox::showCursor();
 
         return true;
     }
@@ -289,3 +290,7 @@ class $modify(MyGameLayer, GJBaseGameLayer) {
 
 // Also add the icon button inside the Pause Menu
 class CounterMenuPopup;
+PlatformToolbox::showCursor();
+    PlatformToolbox::showCursor();
+    return true;
+}
