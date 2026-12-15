@@ -12,8 +12,8 @@ class $modify(MyPlayLayer, PlayLayer) {
         int m_clickCount = 0;
     };
 
-    bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
-        if (!PlayLayer::init(level, useReplay, dontCreateObjects)) {
+    bool init(GJGameLevel* level, bool useReplay) {
+        if (!PlayLayer::init(level, useReplay)) {
             return false;
         }
 
@@ -27,13 +27,19 @@ class $modify(MyPlayLayer, PlayLayer) {
 
         m_fields->m_counterLabel = CCLabelBMFont::create("Frame: 0 | Clicks: 0", "bigFont.fnt");
         m_fields->m_counterLabel->setPosition({posX, posY});
-        m_fields->m_counterLabel->setAnchorPoint({0.f, 0.5f});
+        m_fields->m_counterLabel->setAnchorPoint({0.5f, 0.5f});
         m_fields->m_counterLabel->setScale(scale);
         m_fields->m_counterLabel->setColor({100, 255, 100});
         m_fields->m_counterLabel->setOpacity(255);
+        m_fields->m_counterLabel->setZOrder(9999);
         m_fields->m_counterLabel->setID("frame-counter-label"_spr);
 
-        this->addChild(m_fields->m_counterLabel, 9999);
+        if (m_uiLayer) {
+            m_uiLayer->addChild(m_fields->m_counterLabel, 9999);
+        } else {
+            this->addChild(m_fields->m_counterLabel, 9999);
+        }
+
         return true;
     }
 
@@ -75,8 +81,8 @@ class $modify(MyGameLayer, GJBaseGameLayer) {
         GJBaseGameLayer::handleButton(down, button, isPlayer1);
 
         if (down && isPlayer1) {
-            if (auto playLayer = typeinfo_cast<MyPlayLayer*>(this)) {
-                playLayer->updateClickDisplay();
+            if (auto basePlay = typeinfo_cast<PlayLayer*>(this)) {
+                static_cast<MyPlayLayer*>(basePlay)->updateClickDisplay();
             }
         }
     }
