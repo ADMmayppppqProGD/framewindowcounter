@@ -5,72 +5,83 @@
 using namespace geode::prelude;
 
 class $modify(MyPlayLayer, PlayLayer) {
-	struct Fields {
-		CCLabelBMFont* m_counterLabel = nullptr;
-		int m_totalFrames = 0;
-		int m_lastClickFrame = 0;
-		int m_clickCount = 0;
-	};
+    struct Fields {
+        CCLabelBMFont* m_counterLabel = nullptr;
+        int m_totalFrames = 0;
+        int m_lastClickFrame = 0;
+        int m_clickCount = 0;
+    };
 
-	bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
-		if (!PlayLayer::init(level, useReplay, dontCreateObjects)) {
-			return false;
-		}
+    bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
+        if (!PlayLayer::init(level, useReplay, dontCreateObjects)) {
+            return false;
+        }
 
-		auto winSize = CCDirector::sharedDirector()->getWinSize();
+        if (!Mod::get()->getSettingValue<bool>("enabled")) {
+            return true;
+        }
 
-		m_fields->m_counterLabel = CCLabelBMFont::create("Frame: 0 | Clicks: 0", "bigFont.fnt");
-		m_fields->m_counterLabel->setPosition({15.f, winSize.height - 25.f});
-		m_fields->m_counterLabel->setAnchorPoint({0.f, 0.5f});
-		m_fields->m_counterLabel->setScale(0.4f);
-		m_fields->m_counterLabel->setOpacity(180);
-		m_fields->m_counterLabel->setID("frame-counter-label"_spr);
+        float posX = static_cast<float>(Mod::get()->getSettingValue<double>("pos-x"));
+        float posY = static_cast<float>(Mod::get()->getSettingValue<double>("pos-y"));
+        float scale = static_cast<float>(Mod::get()->getSettingValue<double>("scale"));
 
-		this->addChild(m_fields->m_counterLabel, 100);
-		return true;
-	}
+        m_fields->m_counterLabel = CCLabelBMFont::create("Frame: 0 | Clicks: 0", "bigFont.fnt");
+        m_fields->m_counterLabel->setPosition({posX, posY});
+        m_fields->m_counterLabel->setAnchorPoint({0.f, 0.5f});
+        m_fields->m_counterLabel->setScale(scale);
+        m_fields->m_counterLabel->setOpacity(230);
+        m_fields->m_counterLabel->setID("frame-counter-label"_spr);
 
-	void postUpdate(float dt) {
-		PlayLayer::postUpdate(dt);
-		m_fields->m_totalFrames++;
-	}
+        if (m_uiLayer) {
+            m_uiLayer->addChild(m_fields->m_counterLabel, 100);
+        } else {
+            this->addChild(m_fields->m_counterLabel, 1000);
+        }
 
-	void resetLevel() {
-		PlayLayer::resetLevel();
-		m_fields->m_totalFrames = 0;
-		m_fields->m_lastClickFrame = 0;
-		m_fields->m_clickCount = 0;
-		if (m_fields->m_counterLabel) {
-			m_fields->m_counterLabel->setString("Frame: 0 | Clicks: 0");
-		}
-	}
+        return true;
+    }
 
-	void updateClickDisplay() {
-		int currentFrame = m_fields->m_totalFrames;
-		int delta = currentFrame - m_fields->m_lastClickFrame;
-		m_fields->m_lastClickFrame = currentFrame;
-		m_fields->m_clickCount++;
+    void postUpdate(float dt) {
+        PlayLayer::postUpdate(dt);
+        m_fields->m_totalFrames++;
+    }
 
-		if (m_fields->m_counterLabel) {
-			auto text = fmt::format(
-				"Click #{} | Frame: {} (+{}f)",
-				m_fields->m_clickCount,
-				currentFrame,
-				delta
-			);
-			m_fields->m_counterLabel->setString(text.c_str());
-		}
-	}
+    void resetLevel() {
+        PlayLayer::resetLevel();
+        m_fields->m_totalFrames = 0;
+        m_fields->m_lastClickFrame = 0;
+        m_fields->m_clickCount = 0;
+        if (m_fields->m_counterLabel) {
+            m_fields->m_counterLabel->setString("Frame: 0 | Clicks: 0");
+        }
+    }
+
+    void updateClickDisplay() {
+        int currentFrame = m_fields->m_totalFrames;
+        int delta = currentFrame - m_fields->m_lastClickFrame;
+        m_fields->m_lastClickFrame = currentFrame;
+        m_fields->m_clickCount++;
+
+        if (m_fields->m_counterLabel) {
+            auto text = fmt::format(
+                "Click #{} | Frame: {} (+{}f)",
+                m_fields->m_clickCount,
+                currentFrame,
+                delta
+            );
+            m_fields->m_counterLabel->setString(text.c_str());
+        }
+    }
 };
 
 class $modify(MyGameLayer, GJBaseGameLayer) {
-	void handleButton(bool down, int button, bool isPlayer1) {
-		GJBaseGameLayer::handleButton(down, button, isPlayer1);
+    void handleButton(bool down, int button, bool isPlayer1) {
+        GJBaseGameLayer::handleButton(down, button, isPlayer1);
 
-		if (down && isPlayer1) {
-			if (auto playLayer = typeinfo_cast<MyPlayLayer*>(this)) {
-				playLayer->updateClickDisplay();
-			}
-		}
-	}
+        if (down && isPlayer1) {
+            if (auto playLayer = typeinfo_cast<MyPlayLayer*>(this)) {
+                playLayer->updateClickDisplay();
+            }
+        }
+    }
 };
