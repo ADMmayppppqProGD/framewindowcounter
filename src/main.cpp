@@ -34,7 +34,9 @@ protected:
     CCLabelBMFont* m_statusLabel = nullptr;
     CCLabelBMFont* m_statsLabel = nullptr;
 
-    bool setup() override {
+    bool init() override {
+    if (!Popup::init(320.f, 180.f)) return false;
+
         this->setTitle("Frame Window Counter");
 
         auto winSize = m_mainLayer->getContentSize();
@@ -146,7 +148,8 @@ protected:
 
 public:
     static CounterMenuPopup* create() {
-        auto ret = new CounterMenuPopup();
+        if (ret && ret->init()) {
+
         if (ret && ret->init(320.f, 180.f)) {
 
             ret->autorelease();
