@@ -1,153 +1,233 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/PlayLayer.hpp>
-#include <Geode/ui/Popup.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/PauseLayer.hpp>
-
+#include <Geode/ui/Popup.hpp>
+#include <Geode/ui/BasedButtonSprite.hpp>
+#include <Geode/ui/Notification.hpp>
 #include <vector>
-#include <algorithm>
+#include <string>
+#include <fstream>
+#include <sstream>
+#include <cmath>
 
 using namespace geode::prelude;
 
-struct RecordedClick {
-    int frame;
-    bool down;
-};
-
 enum class CounterMode {
-    Idle,
+    None,
     Record,
     Watch
 };
 
-// Shared state across PlayLayer and the Popup Menu
+struct ClickAction {
+    double frame;
+    bool down;
+};
+
+struct RowCounts {
+    int r0_1 = 0;
+    int r1_2 = 0;
+    int r2_3 = 0;
+    int r3_4 = 0;
+    int r5_6 = 0;
+    int r7_9 = 0;
+    int r10_16 = 0;
+    std::vector<double> deltas;
+
+    void addDelta(double d) {
+        // Round to 0.01 frame precision
+        double rounded = std::round(d * 100.0) / 100.0;
+        deltas.push_back(rounded);
+
+        if (rounded >= 0.0 && rounded <= 1.0) r0_1++;
+        else if (rounded > 1.0 && rounded <= 2.0) r1_2++;
+        else if (rounded > 2.0 && rounded <= 3.0) r2_3++;
+        else if (rounded > 3.0 && rounded <= 4.0) r3_4++;
+        else if (rounded >= 5.0 && rounded <= 6.0) r5_6++;
+        else if (rounded >= 7.0 && rounded <= 9.0) r7_9++;
+        else if (rounded >= 10.0 && rounded <= 16.0) r10_16++;
+    }
+
+    std::string formatRows() const {
+        return fmt::format(
+            "0-1: {}\n"
+            "1-2: {}\n"
+            "2-3: {}\n"
+            "3-4: {}\n"
+            "5-6: {}\n"
+            "7-9: {}\n"
+            "10-16: {}",
+            r0_1, r1_2, r2_3, r3_4, r5_6, r7_9, r10_16
+        );
+    }
+};
+
 namespace CounterState {
-    CounterMode mode = CounterMode::Idle;
-    std::vector<RecordedClick> recordedClicks;
+    CounterMode mode = CounterMode::None;
+    std::vector<ClickAction> currentClicks;
+    std::vector<ClickAction> savedBeatenClicks;
     size_t playbackIndex = 0;
-    int lastAnalyzedOffset = 0;
+    bool loadedFromDisk = false;
+
+    std::filesystem::path getSavePath() {
+        return Mod::get()->getSaveDir() / "beaten_recording.txt";
+    }
+
+    void saveBeatenToDisk() {
+        std::ofstream out(getSavePath());
+        if (!out.is_open()) return;
+        for (const auto& act : savedBeatenClicks) {
+            out << fmt::format("{:.2f} {}\n", act.frame, act.down ? 1 : 0);
+        }
+    }
+
+    void loadBeatenFromDisk() {
+        if (loadedFromDisk) return;
+        loadedFromDisk = true;
+
+        std::ifstream in(getSavePath());
+        if (!in.is_open()) return;
+
+        savedBeatenClicks.clear();
+        double f = 0.0;
+        int d = 0;
+        while (in >> f >> d) {
+            savedBeatenClicks.push_back({f, d != 0});
+        }
+    }
+
+    RowCounts computeRows(const std::vector<ClickAction>& clicks, size_t maxCount = std::string::npos) {
+        RowCounts counts;
+        double prevPressFrame = -1.0;
+        size_t limit = std::min(clicks.size(), maxCount);
+
+        for (size_t i = 0; i < limit; ++i) {
+            if (clicks[i].down) {
+                if (prevPressFrame >= 0.0) {
+                    counts.addDelta(clicks[i].frame - prevPressFrame);
+                } else {
+                    counts.addDelta(clicks[i].frame);
+                }
+                prevPressFrame = clicks[i].frame;
+            }
+        }
+        return counts;
+    }
 }
 
-// Popup Menu for Record, Watch, and Analyze
 class CounterMenuPopup : public geode::Popup {
 protected:
-    CCLabelBMFont* m_statusLabel = nullptr;
-    CCLabelBMFont* m_statsLabel = nullptr;
-
     bool init() override {
-    if (!Popup::init(320.f, 180.f)) return false;
+        if (!Popup::init(340.f, 200.f)) return false;
 
-        this->setTitle("Frame Window Counter");
-
-        auto winSize = m_mainLayer->getContentSize();
-
-        m_statusLabel = CCLabelBMFont::create("", "goldFont.fnt");
-        m_statusLabel->setPosition({winSize.width / 2, winSize.height - 52.f});
-        m_statusLabel->setScale(0.55f);
-        m_mainLayer->addChild(m_statusLabel);
-
-        m_statsLabel = CCLabelBMFont::create("", "chatFont.fnt");
-        m_statsLabel->setPosition({winSize.width / 2, winSize.height / 2 + 5.f});
-        m_statsLabel->setScale(0.75f);
-        m_mainLayer->addChild(m_statsLabel);
+        CounterState::loadBeatenFromDisk();
+        this->setTitle("ADM Frame Counter");
 
         auto menu = CCMenu::create();
-        menu->setPosition({winSize.width / 2, 42.f});
-        m_mainLayer->addChild(menu);
+        menu->setPosition({m_size.width / 2.f, m_size.height / 2.f - 10.f});
 
         // Record Button
-        auto recSpr = ButtonSprite::create("Record", "goldFont.fnt", "GJ_button_06.png", 0.7f);
-        auto recBtn = CCMenuItemSpriteExtra::create(recSpr, this, menu_selector(CounterMenuPopup::onRecord));
-        recBtn->setPosition({-95.f, 0.f});
+        auto recSpr = ButtonSprite::create("Record", "goldFont.fnt", "GJ_button_01.png", 0.8f);
+        auto recBtn = CCMenuItemSpriteExtra::create(
+            recSpr, this, menu_selector(CounterMenuPopup::onRecord)
+        );
+        recBtn->setPosition({-100.f, 25.f});
         menu->addChild(recBtn);
 
-        // Watch (Playback) Button
-        auto watchSpr = ButtonSprite::create("Watch", "goldFont.fnt", "GJ_button_01.png", 0.7f);
-        auto watchBtn = CCMenuItemSpriteExtra::create(watchSpr, this, menu_selector(CounterMenuPopup::onWatch));
-        watchBtn->setPosition({0.f, 0.f});
-        menu->addChild(watchBtn);
-
         // Analyze Button
-        auto analyzeSpr = ButtonSprite::create("Analyze", "goldFont.fnt", "GJ_button_02.png", 0.7f);
-        auto analyzeBtn = CCMenuItemSpriteExtra::create(analyzeSpr, this, menu_selector(CounterMenuPopup::onAnalyze));
-        analyzeBtn->setPosition({95.f, 0.f});
+        auto analyzeSpr = ButtonSprite::create("Analyze", "goldFont.fnt", "GJ_button_02.png", 0.8f);
+        auto analyzeBtn = CCMenuItemSpriteExtra::create(
+            analyzeSpr, this, menu_selector(CounterMenuPopup::onAnalyze)
+        );
+        analyzeBtn->setPosition({0.f, 25.f});
         menu->addChild(analyzeBtn);
 
-        this->refreshLabels();
+        // Watch Button
+        auto watchSpr = ButtonSprite::create("Watch", "goldFont.fnt", "GJ_button_04.png", 0.8f);
+        auto watchBtn = CCMenuItemSpriteExtra::create(
+            watchSpr, this, menu_selector(CounterMenuPopup::onWatch)
+        );
+        watchBtn->setPosition({100.f, 25.f});
+        menu->addChild(watchBtn);
+
+        // Status info label
+        std::string status = fmt::format(
+            "Saved Beaten Clicks: {}",
+            CounterState::savedBeatenClicks.size()
+        );
+        auto statusLabel = CCLabelBMFont::create(status.c_str(), "chatFont.fnt");
+        statusLabel->setScale(0.75f);
+        statusLabel->setPosition({m_size.width / 2.f, 45.f});
+        m_mainLayer->addChild(statusLabel);
+
+        m_mainLayer->addChild(menu);
         return true;
     }
 
-    void refreshLabels() {
-        const char* modeText = "Mode: Idle (Manual)";
-        if (CounterState::mode == CounterMode::Record) modeText = "Mode: RECORDING";
-        else if (CounterState::mode == CounterMode::Watch) modeText = "Mode: WATCHING (Playback)";
-
-        m_statusLabel->setString(modeText);
-
-        int totalPresses = 0;
-        int tightestGap = 999999;
-        int prevPressFrame = -1;
-
-        for (const auto& click : CounterState::recordedClicks) {
-            if (click.down) {
-                totalPresses++;
-                if (prevPressFrame != -1) {
-                    int gap = click.frame - prevPressFrame;
-                    if (gap < tightestGap) tightestGap = gap;
-                }
-                prevPressFrame = click.frame;
-            }
-        }
-
-        std::string stats;
-        if (totalPresses == 0) {
-            stats = "No clicks recorded yet.\nSelect Record, then restart your attempt!";
-        } else if (tightestGap == 999999) {
-            stats = fmt::format("Recorded Clicks: {} | Need 2+ clicks for gap analysis", totalPresses);
-        } else {
-            stats = fmt::format(
-                "Recorded Clicks: {} | Tightest Gap: {}f ({:.3f}s)",
-                totalPresses,
-                tightestGap,
-                tightestGap / 240.0f
-            );
-        }
-        m_statsLabel->setString(stats.c_str());
-    }
-
     void onRecord(CCObject*) {
-        if (CounterState::mode == CounterMode::Record) {
-            CounterState::mode = CounterMode::Idle;
-        } else {
-            CounterState::recordedClicks.clear();
-            CounterState::mode = CounterMode::Record;
-            if (auto pl = PlayLayer::get()) {
-                pl->resetLevel();
-            }
-        }
-        this->refreshLabels();
-    }
-
-    void onWatch(CCObject*) {
-        if (CounterState::recordedClicks.empty()) {
-            FLAlertLayer::create("No Recording", "Record a run first before watching playback!", "OK")->show();
-            return;
-        }
-        CounterState::mode = CounterMode::Watch;
+        CounterState::mode = CounterMode::Record;
+        CounterState::currentClicks.clear();
         CounterState::playbackIndex = 0;
-        if (auto pl = PlayLayer::get()) {
-            pl->resetLevel();
-        }
-        this->refreshLabels();
+        Notification::create("Recording started! Beat the level to save.", NotificationIcon::Info)->show();
+        this->onClose(nullptr);
     }
 
     void onAnalyze(CCObject*) {
-        CounterState::mode = CounterMode::Idle;
-        this->refreshLabels();
+        CounterState::loadBeatenFromDisk();
+        const auto& targetClicks = !CounterState::savedBeatenClicks.empty()
+            ? CounterState::savedBeatenClicks
+            : CounterState::currentClicks;
+
+        if (targetClicks.empty()) {
+            FLAlertLayer::create("Analyze", "No recorded clicks found yet.\nRecord and beat a level first!", "OK")->show();
+            return;
+        }
+
+        auto counts = CounterState::computeRows(targetClicks);
+
+        std::string details;
+        size_t showLimit = std::min<size_t>(counts.deltas.size(), 12);
+        for (size_t i = 0; i < showLimit; ++i) {
+            details += fmt::format("{:.2f}f", counts.deltas[i]);
+            if (i + 1 < showLimit) details += ", ";
+        }
+        if (counts.deltas.size() > showLimit) {
+            details += "...";
+        }
+
+        std::string report = fmt::format(
+            "{}\n\nFrames (0.01): {}",
+            counts.formatRows(),
+            details.empty() ? "0.00f" : details
+        );
+
+        FLAlertLayer::create("Frame Analysis", report, "OK")->show();
+    }
+
+    void onWatch(CCObject*) {
+        CounterState::loadBeatenFromDisk();
+        if (CounterState::savedBeatenClicks.empty() && CounterState::currentClicks.empty()) {
+            FLAlertLayer::create("Watch", "No saved recording found.\nBeat a level while recording first!", "OK")->show();
+            return;
+        }
+
+        if (CounterState::savedBeatenClicks.empty()) {
+            CounterState::savedBeatenClicks = CounterState::currentClicks;
+        }
+
+        CounterState::mode = CounterMode::Watch;
+        CounterState::playbackIndex = 0;
+
+        if (auto playLayer = PlayLayer::get()) {
+            playLayer->resetLevel();
+        }
+
+        Notification::create("Watch mode active!", NotificationIcon::Success)->show();
+        this->onClose(nullptr);
     }
 
 public:
-        static CounterMenuPopup* create() {
+    static CounterMenuPopup* create() {
         auto ret = new CounterMenuPopup();
         if (ret && ret->init()) {
             ret->autorelease();
@@ -158,163 +238,65 @@ public:
     }
 };
 
-    
-
 class $modify(MyPlayLayer, PlayLayer) {
     struct Fields {
-        CCLabelBMFont* m_counterLabel = nullptr;
-        int m_totalFrames = 0;
-        int m_lastClickFrame = 0;
+        double m_totalFrames = 0.0;
+        double m_lastClickFrame = 0.0;
         int m_clickCount = 0;
+        CCLabelBMFont* m_counterLabel = nullptr;
     };
 
-    bool init(GJGameLevel* level, bool useReplay) {
-        if (!PlayLayer::init(level, useReplay)) {
-            return false;
-        }
+    bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
+        if (!PlayLayer::init(level, useReplay, dontCreateObjects)) return false;
 
-        float posX = static_cast<float>(Mod::get()->getSettingValue<double>("pos-x"));
-        float posY = static_cast<float>(Mod::get()->getSettingValue<double>("pos-y"));
-        float scale = static_cast<float>(Mod::get()->getSettingValue<double>("scale"));
+        CounterState::loadBeatenFromDisk();
 
-        m_fields->m_counterLabel = CCLabelBMFont::create("Frame: 0 | Clicks: 0", "bigFont.fnt");
-        m_fields->m_counterLabel->setPosition({posX, posY});
-        m_fields->m_counterLabel->setAnchorPoint({0.5f, 0.5f});
-        m_fields->m_counterLabel->setScale(scale);
-        m_fields->m_counterLabel->setColor({100, 255, 100});
-        m_fields->m_counterLabel->setOpacity(255);
-        m_fields->m_counterLabel->setZOrder(9999);
-        m_fields->m_counterLabel->setID("frame-counter-label"_spr);
+        m_fields->m_counterLabel = CCLabelBMFont::create("", "chatFont.fnt");
+        m_fields->m_counterLabel->setAnchorPoint({0.f, 1.f});
+        m_fields->m_counterLabel->setAlignment(kCCTextAlignmentLeft);
+        m_fields->m_counterLabel->setPosition({12.f, CCDirector::sharedDirector()->getWinSize().height - 35.f});
+        m_fields->m_counterLabel->setScale(0.65f);
+        m_fields->m_counterLabel->setZOrder(999);
+        this->addChild(m_fields->m_counterLabel);
 
-        if (!Mod::get()->getSettingValue<bool>("enabled")) {
-            m_fields->m_counterLabel->setVisible(false);
-        }
-
-        if (m_uiLayer) {
-            m_uiLayer->addChild(m_fields->m_counterLabel, 9999);
-
-            // Small on-screen Icon Button to open the menu anytime
-            auto iconSpr = CCSprite::createWithSpriteFrameName("GJ_optionsBtn02_001.png");
-            iconSpr->setScale(0.6f);
-            auto iconBtn = CCMenuItemSpriteExtra::create(iconSpr, this, menu_selector(MyPlayLayer::onOpenCounterMenu));
-            auto topMenu = CCMenu::createWithItem(iconBtn);
-            topMenu->setPosition({545.f, 300.f});
-            topMenu->setZOrder(9999);
-            m_uiLayer->addChild(topMenu, 9999);
-        } else {
-            this->addChild(m_fields->m_counterLabel, 9999);
-        }
-GameManager::sharedState()->setGameVariable("0024", true);
-
-
+        updateCounterDisplay();
         return true;
     }
 
-    void onOpenCounterMenu(CCObject*) {
-        CounterMenuPopup::create()->show();
+    void updateCounterDisplay() {
+        if (!m_fields->m_counterLabel) return;
+
+        if (CounterState::mode == CounterMode::Watch) {
+            auto counts = CounterState::computeRows(
+                CounterState::savedBeatenClicks,
+                CounterState::playbackIndex
+            );
+            std::string text = fmt::format(
+                "[WATCH] Frame: {:.2f}\n{}",
+                m_fields->m_totalFrames,
+                counts.formatRows()
+            );
+            m_fields->m_counterLabel->setString(text.c_str());
+        } else if (CounterState::mode == CounterMode::Record) {
+            double delta = m_fields->m_totalFrames - m_fields->m_lastClickFrame;
+            std::string text = fmt::format(
+                "[REC] Click #{} | Frame: {:.2f} (+{:.2f}f)",
+                m_fields->m_clickCount,
+                m_fields->m_totalFrames,
+                delta
+            );
+            m_fields->m_counterLabel->setString(text.c_str());
+        } else {
+            m_fields->m_counterLabel->setString("");
+        }
     }
 
     void postUpdate(float dt) {
         PlayLayer::postUpdate(dt);
 
-        // Execute recorded clicks automatically in Watch mode
+        // Advance frame counter with 0.01 precision (240Hz physics base)
+        m_fields->m_totalFrames += static_cast<double>(dt) * 240.0;
+
         if (CounterState::mode == CounterMode::Watch) {
-            while (CounterState::playbackIndex < CounterState::recordedClicks.size() &&
-                   CounterState::recordedClicks[CounterState::playbackIndex].frame <= m_fields->m_totalFrames) {
-                auto& action = CounterState::recordedClicks[CounterState::playbackIndex];
-                this->handleButton(action.down, 1, true);
-                CounterState::playbackIndex++;
-            }
-        }
-
-        m_fields->m_totalFrames++;
-    }
-
-    void resetLevel() {
-        PlayLayer::resetLevel();
-        m_fields->m_totalFrames = 0;
-        m_fields->m_lastClickFrame = 0;
-        m_fields->m_clickCount = 0;
-        CounterState::playbackIndex = 0;
-
-        if (CounterState::mode == CounterMode::Record) {
-            CounterState::recordedClicks.clear();
-        }
-
-        if (m_fields->m_counterLabel) {
-            const char* prefix = (CounterState::mode == CounterMode::Record) ? "[REC] " :
-                                 (CounterState::mode == CounterMode::Watch) ? "[WATCH] " : "";
-            auto text = fmt::format("{}Frame: 0 | Clicks: 0", prefix);
-            m_fields->m_counterLabel->setString(text.c_str());
-        }
-    }
-
-    void handleInputEvent(bool down) {
-        int currentFrame = m_fields->m_totalFrames;
-
-        if (CounterState::mode == CounterMode::Record) {
-            CounterState::recordedClicks.push_back({currentFrame, down});
-        }
-
-        if (down) {
-            int delta = currentFrame - m_fields->m_lastClickFrame;
-            m_fields->m_lastClickFrame = currentFrame;
-            m_fields->m_clickCount++;
-
-            if (m_fields->m_counterLabel) {
-                const char* prefix = (CounterState::mode == CounterMode::Record) ? "[REC] " :
-                                     (CounterState::mode == CounterMode::Watch) ? "[WATCH] " : "";
-                auto text = fmt::format(
-                    "{}Click #{} | Frame: {} (+{}f)",
-                    prefix,
-                    m_fields->m_clickCount,
-                    currentFrame,
-                    delta
-                );
-                m_fields->m_counterLabel->setString(text.c_str());
-            }
-        }
-    }
-};
-
-class $modify(MyGameLayer, GJBaseGameLayer) {
-    void handleButton(bool down, int button, bool isPlayer1) {
-        GJBaseGameLayer::handleButton(down, button, isPlayer1);
-
-        if (isPlayer1 && button == 1) {
-            if (auto basePlay = typeinfo_cast<PlayLayer*>(this)) {
-                static_cast<MyPlayLayer*>(basePlay)->handleInputEvent(down);
-            }
-        }
-    }
-};
-
-// Also add the icon button inside the Pause Menu
-class CounterMenuPopup;
-// Also add the icon button inside the Pause Menu
-class CounterMenuPopup;
-
-class $modify(MyPauseLayer, PauseLayer) {
-    void customSetup() {
-        PauseLayer::customSetup();
-
-        auto winSize = CCDirector::sharedDirector()->getWinSize();
-        auto spr = CCSprite::createWithSpriteFrameName("GJ_optionsBtn_001.png");
-        spr->setScale(0.75f);
-
-        auto btn = CCMenuItemSpriteExtra::create(
-            spr,
-            this,
-            menu_selector(MyPauseLayer::onOpenCounterMenu)
-        );
-
-        auto menu = CCMenu::createWithItem(btn);
-        menu->setPosition({winSize.width - 40.f, winSize.height - 40.f});
-        menu->setZOrder(999);
-        this->addChild(menu);
-    }
-
-    void onOpenCounterMenu(CCObject*) {
-        CounterMenuPopup::create()->show();
-    }
-};
+            while (CounterState::playbackIndex < CounterState::savedBeatenClicks.size() &&
+                   CounterState::savedBeatenClicks[CounterState::playbackIndex].frame <= m_fields->m_totalFrames) {
