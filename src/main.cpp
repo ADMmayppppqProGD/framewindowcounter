@@ -67,8 +67,9 @@ namespace CounterState {
     size_t playbackIndex = 0;
     bool loadedFromDisk = false;
 
-    std::filesystem::path getSavePath() {
-        return Mod::get()->getSaveDir() / "beaten_recording.txt";
+    
+            std::string getSavePath() {
+        return (Mod::get()->getSaveDir() / "beaten_recording.txt").string();
     }
 
     void saveBeatenToDisk() {
@@ -78,6 +79,7 @@ namespace CounterState {
             out << fmt::format("{:.2f} {}\n", act.frame, act.down ? 1 : 0);
         }
     }
+
 
     void loadBeatenFromDisk() {
         if (loadedFromDisk) return;
