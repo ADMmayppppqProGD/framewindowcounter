@@ -240,11 +240,9 @@ class $modify(MyPlayLayer, PlayLayer) {
         CCLabelBMFont* m_counterLabel = nullptr;
     };
 
-    bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
-        if (!PlayLayer::init(level, useReplay, dontCreateObjects)) return false;
-
+        bool init(GJGameLevel* level, bool dontCreateObjects) {
+        if (!PlayLayer::init(level, dontCreateObjects)) return false;
         CounterState::loadBeatenFromDisk();
-
         m_fields->m_counterLabel = CCLabelBMFont::create("", "chatFont.fnt");
         m_fields->m_counterLabel->setAnchorPoint({0.f, 1.f});
         m_fields->m_counterLabel->setAlignment(kCCTextAlignmentLeft);
