@@ -147,11 +147,9 @@ protected:
     }
 
 public:
-    static CounterMenuPopup* create() {
+        static CounterMenuPopup* create() {
+        auto ret = new CounterMenuPopup();
         if (ret && ret->init()) {
-
-        if (ret && ret->init(320.f, 180.f)) {
-
             ret->autorelease();
             return ret;
         }
@@ -159,6 +157,8 @@ public:
         return nullptr;
     }
 };
+
+    
 
 class $modify(MyPlayLayer, PlayLayer) {
     struct Fields {
