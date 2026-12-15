@@ -291,7 +291,3 @@ class $modify(MyGameLayer, GJBaseGameLayer) {
 
 // Also add the icon button inside the Pause Menu
 class CounterMenuPopup;
-PlatformToolbox::showCursor();
-    PlatformToolbox::showCursor();
-    return true;
-}
