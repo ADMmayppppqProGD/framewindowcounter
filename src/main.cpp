@@ -300,5 +300,85 @@ class $modify(MyPlayLayer, PlayLayer) {
             updateCounterDisplay();
         }
     }
-
     void resetLevel() {
+        PlayLayer::resetLevel();
+        m_fields->m_totalFrames = 0.0;
+        m_fields->m_lastClickFrame = 0.0;
+        m_fields->m_clickCount = 0;
+        CounterState::playbackIndex = 0;
+
+        if (CounterState::mode == CounterMode::Record) {
+            CounterState::currentClicks.clear();
+        }
+        updateCounterDisplay();
+    }
+
+    void levelComplete() {
+        PlayLayer::levelComplete();
+
+        if (CounterState::mode == CounterMode::Record && !CounterState::currentClicks.empty()) {
+            CounterState::savedBeatenClicks = CounterState::currentClicks;
+            CounterState::saveBeatenToDisk();
+            CounterState::mode = CounterMode::None;
+            Notification::create("Level beaten! Recording saved.", NotificationIcon::Success)->show();
+        }
+    }
+
+    void handleInputEvent(bool down) {
+        double currentFrame = std::round(m_fields->m_totalFrames * 100.0) / 100.0;
+
+        if (CounterState::mode == CounterMode::Record) {
+            CounterState::currentClicks.push_back({currentFrame, down});
+        }
+
+        if (down) {
+            m_fields->m_lastClickFrame = currentFrame;
+            m_fields->m_clickCount++;
+            updateCounterDisplay();
+        }
+    }
+};
+
+class $modify(MyGameLayer, GJBaseGameLayer) {
+    void handleButton(bool down, int button, bool isPlayer1) {
+        GJBaseGameLayer::handleButton(down, button, isPlayer1);
+
+        if (isPlayer1 && button == 1) {
+            if (auto basePlay = typeinfo_cast<PlayLayer*>(this)) {
+                static_cast<MyPlayLayer*>(basePlay)->handleInputEvent(down);
+            }
+        }
+    }
+};
+
+class $modify(MyPauseLayer, PauseLayer) {
+    void customSetup() {
+        PauseLayer::customSetup();
+
+        auto winSize = CCDirector::sharedDirector()->getWinSize();
+
+        auto admLabel = CCLabelBMFont::create("ADM", "bigFont.fnt");
+        admLabel->setScale(0.42f);
+        auto spr = CircleButtonSprite::create(
+            admLabel,
+            CircleBaseColor::Green,
+            CircleBaseSize::Medium
+        );
+        spr->setScale(0.8f);
+
+        auto btn = CCMenuItemSpriteExtra::create(
+            spr,
+            this,
+            menu_selector(MyPauseLayer::onOpenCounterMenu)
+        );
+
+        auto menu = CCMenu::createWithItem(btn);
+        menu->setPosition({winSize.width - 42.f, winSize.height - 42.f});
+        menu->setZOrder(999);
+        this->addChild(menu);
+    }
+
+    void onOpenCounterMenu(CCObject*) {
+        CounterMenuPopup::create()->show();
+    }
+};
