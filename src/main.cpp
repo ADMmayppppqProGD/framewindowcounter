@@ -291,3 +291,30 @@ class $modify(MyGameLayer, GJBaseGameLayer) {
 
 // Also add the icon button inside the Pause Menu
 class CounterMenuPopup;
+// Also add the icon button inside the Pause Menu
+class CounterMenuPopup;
+
+class $modify(MyPauseLayer, PauseLayer) {
+    void customSetup() {
+        PauseLayer::customSetup();
+
+        auto winSize = CCDirector::sharedDirector()->getWinSize();
+        auto spr = CCSprite::createWithSpriteFrameName("GJ_optionsBtn_001.png");
+        spr->setScale(0.75f);
+
+        auto btn = CCMenuItemSpriteExtra::create(
+            spr,
+            this,
+            menu_selector(MyPauseLayer::onOpenCounterMenu)
+        );
+
+        auto menu = CCMenu::createWithItem(btn);
+        menu->setPosition({winSize.width - 40.f, winSize.height - 40.f});
+        menu->setZOrder(999);
+        this->addChild(menu);
+    }
+
+    void onOpenCounterMenu(CCObject*) {
+        CounterMenuPopup::create()->show();
+    }
+};
