@@ -29,15 +29,11 @@ class $modify(MyPlayLayer, PlayLayer) {
         m_fields->m_counterLabel->setPosition({posX, posY});
         m_fields->m_counterLabel->setAnchorPoint({0.f, 0.5f});
         m_fields->m_counterLabel->setScale(scale);
-        m_fields->m_counterLabel->setOpacity(230);
+        m_fields->m_counterLabel->setColor({100, 255, 100});
+        m_fields->m_counterLabel->setOpacity(255);
         m_fields->m_counterLabel->setID("frame-counter-label"_spr);
 
-        if (m_uiLayer) {
-            m_uiLayer->addChild(m_fields->m_counterLabel, 100);
-        } else {
-            this->addChild(m_fields->m_counterLabel, 1000);
-        }
-
+        this->addChild(m_fields->m_counterLabel, 9999);
         return true;
     }
 
