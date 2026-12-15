@@ -8,7 +8,6 @@
 #include <vector>
 #include <string>
 #include <fstream>
-#include <sstream>
 #include <cmath>
 
 using namespace geode::prelude;
@@ -35,7 +34,6 @@ struct RowCounts {
     std::vector<double> deltas;
 
     void addDelta(double d) {
-        // Round to 0.01 frame precision
         double rounded = std::round(d * 100.0) / 100.0;
         deltas.push_back(rounded);
 
@@ -126,7 +124,6 @@ protected:
         auto menu = CCMenu::create();
         menu->setPosition({m_size.width / 2.f, m_size.height / 2.f - 10.f});
 
-        // Record Button
         auto recSpr = ButtonSprite::create("Record", "goldFont.fnt", "GJ_button_01.png", 0.8f);
         auto recBtn = CCMenuItemSpriteExtra::create(
             recSpr, this, menu_selector(CounterMenuPopup::onRecord)
@@ -134,7 +131,6 @@ protected:
         recBtn->setPosition({-100.f, 25.f});
         menu->addChild(recBtn);
 
-        // Analyze Button
         auto analyzeSpr = ButtonSprite::create("Analyze", "goldFont.fnt", "GJ_button_02.png", 0.8f);
         auto analyzeBtn = CCMenuItemSpriteExtra::create(
             analyzeSpr, this, menu_selector(CounterMenuPopup::onAnalyze)
@@ -142,7 +138,6 @@ protected:
         analyzeBtn->setPosition({0.f, 25.f});
         menu->addChild(analyzeBtn);
 
-        // Watch Button
         auto watchSpr = ButtonSprite::create("Watch", "goldFont.fnt", "GJ_button_04.png", 0.8f);
         auto watchBtn = CCMenuItemSpriteExtra::create(
             watchSpr, this, menu_selector(CounterMenuPopup::onWatch)
@@ -150,7 +145,6 @@ protected:
         watchBtn->setPosition({100.f, 25.f});
         menu->addChild(watchBtn);
 
-        // Status info label
         std::string status = fmt::format(
             "Saved Beaten Clicks: {}",
             CounterState::savedBeatenClicks.size()
@@ -294,9 +288,17 @@ class $modify(MyPlayLayer, PlayLayer) {
     void postUpdate(float dt) {
         PlayLayer::postUpdate(dt);
 
-        // Advance frame counter with 0.01 precision (240Hz physics base)
         m_fields->m_totalFrames += static_cast<double>(dt) * 240.0;
 
         if (CounterState::mode == CounterMode::Watch) {
             while (CounterState::playbackIndex < CounterState::savedBeatenClicks.size() &&
                    CounterState::savedBeatenClicks[CounterState::playbackIndex].frame <= m_fields->m_totalFrames) {
+                auto action = CounterState::savedBeatenClicks[CounterState::playbackIndex];
+                this->handleButton(action.down, 1, true);
+                CounterState::playbackIndex++;
+            }
+            updateCounterDisplay();
+        }
+    }
+
+    void resetLevel() {
