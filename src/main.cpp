@@ -1,7 +1,9 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/PlayLayer.hpp>
+#include <Geode/ui/Popup.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/PauseLayer.hpp>
+
 #include <vector>
 #include <algorithm>
 
@@ -27,7 +29,7 @@ namespace CounterState {
 }
 
 // Popup Menu for Record, Watch, and Analyze
-class CounterMenuPopup : public geode::Popup<> {
+class CounterMenuPopup : public geode::Popup {
 protected:
     CCLabelBMFont* m_statusLabel = nullptr;
     CCLabelBMFont* m_statsLabel = nullptr;
@@ -145,7 +147,8 @@ protected:
 public:
     static CounterMenuPopup* create() {
         auto ret = new CounterMenuPopup();
-        if (ret && ret->initAnchored(320.f, 180.f)) {
+        if (ret && ret->init(320.f, 180.f)) {
+
             ret->autorelease();
             return ret;
         }
