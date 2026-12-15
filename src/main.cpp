@@ -204,7 +204,8 @@ class $modify(MyPlayLayer, PlayLayer) {
         } else {
             this->addChild(m_fields->m_counterLabel, 9999);
         }
-PlatformToolbox::showCursor();
+GameManager::sharedState()->setGameVariable("0024", true);
+
 
         return true;
     }
