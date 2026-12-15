@@ -7,5 +7,46 @@
 	"name": "Frame Window Counter",
 	"version": "v1.0.0",
 	"developer": "ADMmayppppqPro",
-	"description": "Displays live frame and click timing data during gameplay."
+	"description": "Displays live frame and click timing data during gameplay.",
+	"settings": {
+		"enabled": {
+			"name": "Show Counter",
+			"description": "Show the live frame and click counter while playing a level.",
+			"type": "bool",
+			"default": true
+		},
+		"pos-x": {
+			"name": "Horizontal Position (X)",
+			"description": "Move the counter left or right on screen.",
+			"type": "float",
+			"default": 20.0,
+			"min": 0.0,
+			"max": 560.0,
+			"control": {
+				"slider": true
+			}
+		},
+		"pos-y": {
+			"name": "Vertical Position (Y)",
+			"description": "Move the counter up or down on screen.",
+			"type": "float",
+			"default": 295.0,
+			"min": 10.0,
+			"max": 315.0,
+			"control": {
+				"slider": true
+			}
+		},
+		"scale": {
+			"name": "Text Size",
+			"description": "Adjust the size of the counter text.",
+			"type": "float",
+			"default": 0.45,
+			"min": 0.2,
+			"max": 1.0,
+			"control": {
+				"slider": true
+			}
+		}
+	}
 }
