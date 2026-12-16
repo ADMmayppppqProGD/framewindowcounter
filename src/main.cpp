@@ -95,7 +95,7 @@ namespace CounterState {
     }
 
     void saveRecordingToDisk() {
-        std::ofstream out(getSavePath().string());
+        std::ofstream out(getSavePath());
         if (!out.is_open()) return;
         for (const auto& act : savedClicks) {
             out << fmt::format("{} {:.2f} {}\n", act.tick, act.frame, act.down ? 1 : 0);
@@ -109,7 +109,7 @@ namespace CounterState {
         admPosX = Mod::get()->getSavedValue<float>("adm-pos-x", -1.f);
         admPosY = Mod::get()->getSavedValue<float>("adm-pos-y", -1.f);
 
-        std::ifstream in(getSavePath().string());
+        std::ifstream in(getSavePath());
         if (!in.is_open()) return;
 
         savedClicks.clear();
