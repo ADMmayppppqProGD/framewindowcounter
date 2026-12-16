@@ -643,14 +643,13 @@ class $modify(MyPlayLayer, PlayLayer) {
     }
 };
 
-class $modify(MyGameLayer, GJBaseGameLayer) {
-    void processCommands(float dt) {
-        if (auto basePlay = typeinfo_cast<PlayLayer*>(this)) {
-            static_cast<MyPlayLayer*>(basePlay)->onPhysicsTick();
-        }
-        GJBaseGameLayer::processCommands(dt);
-    }
 
+void processCommands(float dt, bool isHalfTick, bool isLastTick) {
+    if (auto basePlay = typeinfo_cast<PlayLayer*>(this)) {
+        static_cast<MyPlayLayer*>(basePlay)->onPhysicsTick();
+    }
+    GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
+}
     void handleButton(bool down, int button, bool isPlayer1) {
         GJBaseGameLayer::handleButton(down, button, isPlayer1);
 
@@ -703,8 +702,8 @@ public:
         if (m_isDragging) {
             Mod::get()->setSavedValue("adm-pos-x", CounterState::admPosX);
             Mod::get()->setSavedValue("adm-pos-y", CounterState::admPosY);
-            m_selectedItem = nullptr;
-            m_state = kCCMenuStateWaiting;
+            m_pSelectedItem = nullptr;
+            m_eState = kCCMenuStateWaiting;
         } else {
             CCMenu::ccTouchEnded(touch, event);
         }
