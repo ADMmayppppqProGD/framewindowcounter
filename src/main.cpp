@@ -204,7 +204,7 @@ protected:
         auto leaveSpr = ButtonSprite::create("Leave", "goldFont.fnt", "GJ_button_06.png", 0.65f);
         m_leaveAnalyzeBtn = CCMenuItemSpriteExtra::create(leaveSpr, this, menu_selector(CounterMenuPopup::onLeaveAnalyze));
         m_leaveAnalyzeBtn->setPosition({135.f, 15.f});
-        menu->addChild(leaveAnalyzeBtn);
+        menu->addChild(m_leaveAnalyzeBtn);
 
         // Row 3: Hitboxes | Frame Stepper | Bot Search
         auto hbSpr = ButtonSprite::create(
