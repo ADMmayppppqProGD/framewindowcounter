@@ -268,4 +268,260 @@ protected:
         if (!CounterState::isAnalyzing || CounterState::analysisPaused) return;
 
         const auto& target = !CounterState::savedClicks.empty()
-"version": "1.1.5",
+            ? CounterState::savedClicks
+            : CounterState::currentClicks;
+
+        if (target.empty()) {
+            CounterState::isAnalyzing = false;
+            return;
+        }
+
+        size_t stepEnd = std::min(target.size(), CounterState::analysisIndex + 2);
+        for (; CounterState::analysisIndex < stepEnd; ++CounterState::analysisIndex) {
+            const auto& act = target[CounterState::analysisIndex];
+            if (act.down) {
+                if (CounterState::analysisPrevFrame >= 0.0) {
+                    CounterState::savedAnalysisRows.addDelta(act.frame - CounterState::analysisPrevFrame);
+                } else {
+                    CounterState::savedAnalysisRows.addDelta(act.frame);
+                }
+                CounterState::analysisPrevFrame = act.frame;
+            }
+        }
+
+        refreshStatus();
+
+        if (CounterState::analysisIndex >= target.size()) {
+            CounterState::isAnalyzing = false;
+            CounterState::analysisPaused = false;
+            showFinalAnalysisReport();
+            CounterState::analysisIndex = 0;
+            CounterState::analysisPrevFrame = -1.0;
+            CounterState::savedAnalysisRows.reset();
+            refreshStatus();
+        }
+    }
+
+    void showFinalAnalysisReport() {
+        const auto& counts = CounterState::savedAnalysisRows;
+        std::string details;
+        size_t showLimit = std::min<size_t>(counts.deltas.size(), 12);
+        for (size_t i = 0; i < showLimit; ++i) {
+            details += fmt::format("{:.2f}f", counts.deltas[i]);
+            if (i + 1 < showLimit) details += ", ";
+        }
+        if (counts.deltas.size() > showLimit) details += "...";
+
+        std::string report = fmt::format(
+            "{}\n\nFrames (0.01): {}",
+            counts.formatRows(),
+            details.empty() ? "0.00f" : details
+        );
+        FLAlertLayer::create("Analysis Complete", report, "OK")->show();
+    }
+
+    void onRecord(CCObject*) {
+        CounterState::mode = CounterMode::Record;
+        CounterState::currentClicks.clear();
+        CounterState::playbackIndex = 0;
+        Notification::create("Recording started! Beat level or press Stop & Save.", NotificationIcon::Info)->show();
+        this->onClose(nullptr);
+    }
+
+    void onStopAndSave(CCObject*) {
+        if (CounterState::currentClicks.empty() && CounterState::savedClicks.empty()) {
+            FLAlertLayer::create("Stop & Save", "No clicks recorded yet!", "OK")->show();
+            return;
+        }
+        if (!CounterState::currentClicks.empty()) {
+            CounterState::savedClicks = CounterState::currentClicks;
+            CounterState::saveRecordingToDisk();
+        }
+        CounterState::mode = CounterMode::None;
+        CounterState::analysisIndex = 0;
+        CounterState::analysisPrevFrame = -1.0;
+        CounterState::savedAnalysisRows.reset();
+        refreshStatus();
+        Notification::create(
+            fmt::format("Recording saved ({} clicks)!", CounterState::savedClicks.size()),
+            NotificationIcon::Success
+        )->show();
+    }
+
+    void onAnalyze(CCObject*) {
+        CounterState::loadRecordingFromDisk();
+        const auto& target = !CounterState::savedClicks.empty()
+            ? CounterState::savedClicks
+            : CounterState::currentClicks;
+
+        if (target.empty()) {
+            FLAlertLayer::create("Analyze", "No saved recording found. Record first!", "OK")->show();
+            return;
+        }
+
+        if (CounterState::analysisIndex > 0 && CounterState::analysisIndex < target.size()) {
+            CounterState::isAnalyzing = true;
+            CounterState::analysisPaused = false;
+            Notification::create("Resuming saved analysis...", NotificationIcon::Info)->show();
+        } else {
+            CounterState::analysisIndex = 0;
+            CounterState::analysisPrevFrame = -1.0;
+            CounterState::savedAnalysisRows.reset();
+            CounterState::isAnalyzing = true;
+            CounterState::analysisPaused = false;
+        }
+        refreshStatus();
+    }
+
+    void onPauseAnalyze(CCObject*) {
+        if (!CounterState::isAnalyzing) {
+            Notification::create("Nothing is currently analyzing.", NotificationIcon::Warning)->show();
+            return;
+        }
+        CounterState::analysisPaused = true;
+        CounterState::isAnalyzing = false;
+        refreshStatus();
+        Notification::create("Analysis paused & progress saved!", NotificationIcon::Info)->show();
+    }
+
+    void onLeaveAnalyze(CCObject*) {
+        if (CounterState::isAnalyzing || CounterState::analysisIndex > 0) {
+            CounterState::analysisPaused = true;
+            CounterState::isAnalyzing = false;
+            Notification::create("Left analysis - progress saved! Press Analyze to continue.", NotificationIcon::Info)->show();
+        }
+        this->onClose(nullptr);
+    }
+
+    void onWatch(CCObject*) {
+        CounterState::loadRecordingFromDisk();
+        if (CounterState::savedClicks.empty() && CounterState::currentClicks.empty()) {
+            FLAlertLayer::create("Watch", "No saved recording found. Record & save first!", "OK")->show();
+            return;
+        }
+        if (CounterState::savedClicks.empty()) {
+            CounterState::savedClicks = CounterState::currentClicks;
+        }
+
+        CounterState::mode = CounterMode::Watch;
+        CounterState::playbackIndex = 0;
+
+        if (auto playLayer = PlayLayer::get()) {
+            playLayer->resetLevel();
+        }
+        Notification::create("Watch mode active! Exact tick replay started.", NotificationIcon::Success)->show();
+        this->onClose(nullptr);
+    }
+
+    void onToggleHitboxes(CCObject* sender) {
+        CounterState::hitboxesEnabled = !CounterState::hitboxesEnabled;
+        auto btn = static_cast<CCMenuItemSpriteExtra*>(sender);
+        btn->setNormalImage(ButtonSprite::create(
+            CounterState::hitboxesEnabled ? "Hitboxes: ON" : "Hitboxes: OFF",
+            "goldFont.fnt", "GJ_button_01.png", 0.58f
+        ));
+    }
+
+    void onToggleStepper(CCObject* sender) {
+        CounterState::frameStepperEnabled = !CounterState::frameStepperEnabled;
+        CounterState::stepOneFrameRequested = false;
+        auto btn = static_cast<CCMenuItemSpriteExtra*>(sender);
+        btn->setNormalImage(ButtonSprite::create(
+            CounterState::frameStepperEnabled ? "Stepper: ON" : "Stepper: OFF",
+            "goldFont.fnt", "GJ_button_01.png", 0.58f
+        ));
+        Notification::create(
+            CounterState::frameStepperEnabled ? "Frame Stepper ON (Press Step button in-game)" : "Frame Stepper OFF",
+            NotificationIcon::Info
+        )->show();
+    }
+
+    void onBotSearch(CCObject*) {
+        auto detected = CounterState::detectBotMods();
+        std::string result;
+        if (detected.empty()) {
+            result = "Clean! None of xdBot, Eclipse, Silicate, GDH, or Jadelite were detected.";
+        } else {
+            result = "Bot / Cheat Mods Detected:\n";
+            for (const auto& name : detected) {
+                result += fmt::format("- {}\n", name);
+            }
+        }
+        FLAlertLayer::create("Bot Search Scanner", result, "OK")->show();
+    }
+
+public:
+    static CounterMenuPopup* create() {
+        auto ret = new CounterMenuPopup();
+        if (ret && ret->init()) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+};
+
+class $modify(MyPlayLayer, PlayLayer) {
+    struct Fields {
+        int m_physicsTick = 0;
+        double m_lastClickFrame = 0.0;
+        int m_clickCount = 0;
+        CCLabelBMFont* m_counterLabel = nullptr;
+        CCDrawNode* m_hitboxDraw = nullptr;
+        CCMenu* m_stepperMenu = nullptr;
+    };
+
+    bool init(GJGameLevel* level, bool dontCreateObjects) {
+        if (!PlayLayer::init(level, dontCreateObjects)) return false;
+
+        CounterState::loadRecordingFromDisk();
+
+        auto winSize = CCDirector::sharedDirector()->getWinSize();
+
+        m_fields->m_counterLabel = CCLabelBMFont::create("", "chatFont.fnt");
+        m_fields->m_counterLabel->setAnchorPoint({0.f, 1.f});
+        m_fields->m_counterLabel->setAlignment(kCCTextAlignmentLeft);
+        m_fields->m_counterLabel->setPosition({12.f, winSize.height - 35.f});
+        m_fields->m_counterLabel->setScale(0.65f);
+        m_fields->m_counterLabel->setZOrder(999);
+        this->addChild(m_fields->m_counterLabel);
+
+        m_fields->m_hitboxDraw = CCDrawNode::create();
+        m_fields->m_hitboxDraw->setZOrder(998);
+        if (m_objectLayer) {
+            m_objectLayer->addChild(m_fields->m_hitboxDraw);
+        }
+
+        auto stepSpr = ButtonSprite::create("Step +1f", "goldFont.fnt", "GJ_button_01.png", 0.6f);
+        auto stepBtn = CCMenuItemSpriteExtra::create(stepSpr, this, menu_selector(MyPlayLayer::onStepFrame));
+        m_fields->m_stepperMenu = CCMenu::createWithItem(stepBtn);
+        m_fields->m_stepperMenu->setPosition({winSize.width - 55.f, 35.f});
+        m_fields->m_stepperMenu->setZOrder(1000);
+        m_fields->m_stepperMenu->setVisible(CounterState::frameStepperEnabled);
+        this->addChild(m_fields->m_stepperMenu);
+
+        updateCounterDisplay();
+        return true;
+    }
+
+    void onStepFrame(CCObject*) {
+        CounterState::stepOneFrameRequested = true;
+    }
+
+    void updateHitboxBorders() {
+        if (!m_fields->m_hitboxDraw) return;
+        m_fields->m_hitboxDraw->clear();
+
+        if (!CounterState::hitboxesEnabled || !m_player1) return;
+
+        auto drawBox = [&](CCRect rect, ccColor4F color) {
+            CCPoint verts[4] = {
+                {rect.getMinX(), rect.getMinY()},
+                {rect.getMinX(), rect.getMaxY()},
+                {rect.getMaxX(), rect.getMaxY()},
+                {rect.getMaxX(), rect.getMinY()}
+            };
+            m_fields->m_hitboxDraw->drawPolygon(verts, 4, {0.f, 0.f, 0.f, 0.f}, 1.2f, color);
+        };
+
