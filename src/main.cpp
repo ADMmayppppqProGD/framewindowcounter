@@ -83,13 +83,6 @@ namespace CounterState {
     float admPosX = -1.f;
     float admPosY = -1.f;
 
-    std::filesystem::path getMacrosDir() {
-        std::filesystem::path dir = (Mod::get()->getSaveDir() / "macros").string();
-        std::error_code ec;
-        std::filesystem::create_directories(dir, ec);
-        return dir;
-    }
-
         std::filesystem::path getMacrosDir() {
         if (const char* userProfile = std::getenv("USERPROFILE")) {
             std::filesystem::path localMacros = std::filesystem::path(userProfile) / "Downloads" / "framewindowcounter" / "macros";
@@ -103,6 +96,12 @@ namespace CounterState {
         return dir;
     }
 
+    std::string sanitizeFileName(std::string name) {
+        for (char& c : name) {
+            if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-') {
+                c = '_';
+            }
+        }
         return name.empty() ? "macro" : name;
     }
 
