@@ -525,3 +525,224 @@ class $modify(MyPlayLayer, PlayLayer) {
             m_fields->m_hitboxDraw->drawPolygon(verts, 4, {0.f, 0.f, 0.f, 0.f}, 1.2f, color);
         };
 
+        drawBox(m_player1->getObjectRect(), {0.f, 1.f, 0.f, 1.f});
+        if (m_player2 && m_gameState.m_isDualMode) {
+            drawBox(m_player2->getObjectRect(), {0.f, 0.8f, 1.f, 1.f});
+        }
+
+        if (m_sections.empty()) return;
+        CCPoint pPos = m_player1->getPosition();
+        CCArrayExt<GameObject*> objects(m_objects);
+        for (auto* obj : objects) {
+            if (!obj || std::abs(obj->getPositionX() - pPos.x) > 300.f) continue;
+            if (obj->m_objectType == GameObjectType::Hazard || obj->m_objectType == GameObjectType::AnimatedHazard) {
+                drawBox(obj->getObjectRect(), {1.f, 0.15f, 0.15f, 0.95f});
+            } else if (obj->m_objectType == GameObjectType::Solid) {
+                drawBox(obj->getObjectRect(), {0.2f, 0.5f, 1.f, 0.85f});
+            }
+        }
+    }
+
+    void updateCounterDisplay() {
+        if (!m_fields->m_counterLabel) return;
+
+        double currentFrame = std::round((double(m_fields->m_physicsTick) / 4.0) * 100.0) / 100.0;
+
+        if (CounterState::mode == CounterMode::Watch) {
+            auto counts = CounterState::computeRowsUpTo(
+                CounterState::savedClicks,
+                CounterState::playbackIndex
+            );
+            std::string text = fmt::format(
+                "[WATCH] Frame: {:.2f}\n{}",
+                currentFrame,
+                counts.formatRows()
+            );
+            m_fields->m_counterLabel->setString(text.c_str());
+        } else if (CounterState::mode == CounterMode::Record) {
+            double delta = currentFrame - m_fields->m_lastClickFrame;
+            std::string text = fmt::format(
+                "[REC] Click #{} | Frame: {:.2f} (+{:.2f}f)",
+                m_fields->m_clickCount,
+                currentFrame,
+                delta
+            );
+            m_fields->m_counterLabel->setString(text.c_str());
+        } else {
+            m_fields->m_counterLabel->setString("");
+        }
+    }
+
+    void postUpdate(float dt) {
+        if (m_fields->m_stepperMenu) {
+            m_fields->m_stepperMenu->setVisible(CounterState::frameStepperEnabled);
+        }
+
+        if (CounterState::frameStepperEnabled) {
+            if (!CounterState::stepOneFrameRequested) {
+                updateHitboxBorders();
+                return;
+            }
+            CounterState::stepOneFrameRequested = false;
+            dt = 1.f / 60.f;
+        }
+
+        PlayLayer::postUpdate(dt);
+        updateHitboxBorders();
+    }
+
+    void resetLevel() {
+        PlayLayer::resetLevel();
+        m_fields->m_physicsTick = 0;
+        m_fields->m_lastClickFrame = 0.0;
+        m_fields->m_clickCount = 0;
+        CounterState::playbackIndex = 0;
+
+        if (CounterState::mode == CounterMode::Record) {
+            CounterState::currentClicks.clear();
+        }
+        updateCounterDisplay();
+    }
+
+    void levelComplete() {
+        PlayLayer::levelComplete();
+
+        if (CounterState::mode == CounterMode::Record && !CounterState::currentClicks.empty()) {
+            CounterState::savedClicks = CounterState::currentClicks;
+            CounterState::saveRecordingToDisk();
+            CounterState::mode = CounterMode::None;
+            Notification::create("Level beaten! Recording saved automatically.", NotificationIcon::Success)->show();
+        }
+    }
+
+    void onPhysicsTick() {
+        if (CounterState::mode == CounterMode::Watch) {
+            while (CounterState::playbackIndex < CounterState::savedClicks.size() &&
+                   CounterState::savedClicks[CounterState::playbackIndex].tick <= m_fields->m_physicsTick) {
+                const auto& action = CounterState::savedClicks[CounterState::playbackIndex];
+                this->handleButton(action.down, 1, true);
+                CounterState::playbackIndex++;
+            }
+            updateCounterDisplay();
+        }
+        m_fields->m_physicsTick++;
+    }
+
+    void handleInputEvent(bool down) {
+        double currentFrame = std::round((double(m_fields->m_physicsTick) / 4.0) * 100.0) / 100.0;
+
+        if (CounterState::mode == CounterMode::Record) {
+            CounterState::currentClicks.push_back({m_fields->m_physicsTick, currentFrame, down});
+        }
+
+        if (down) {
+            m_fields->m_lastClickFrame = currentFrame;
+            m_fields->m_clickCount++;
+            updateCounterDisplay();
+        }
+    }
+};
+
+class $modify(MyGameLayer, GJBaseGameLayer) {
+    void processCommands(float dt) {
+        if (auto basePlay = typeinfo_cast<PlayLayer*>(this)) {
+            static_cast<MyPlayLayer*>(basePlay)->onPhysicsTick();
+        }
+        GJBaseGameLayer::processCommands(dt);
+    }
+
+    void handleButton(bool down, int button, bool isPlayer1) {
+        GJBaseGameLayer::handleButton(down, button, isPlayer1);
+
+        if (isPlayer1 && button == 1) {
+            if (auto basePlay = typeinfo_cast<PlayLayer*>(this)) {
+                static_cast<MyPlayLayer*>(basePlay)->handleInputEvent(down);
+            }
+        }
+    }
+};
+
+class DraggableADMMenu : public CCMenu {
+public:
+    bool m_isDragging = false;
+    CCPoint m_touchStart;
+    CCPoint m_menuStart;
+
+    static DraggableADMMenu* createWithItem(CCMenuItem* item) {
+        auto ret = new DraggableADMMenu();
+        if (ret && ret->initWithArray(CCArray::createWithObject(item))) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+    bool ccTouchBegan(CCTouch* touch, CCEvent* event) override {
+        m_touchStart = touch->getLocation();
+        m_menuStart = this->getPosition();
+        m_isDragging = false;
+        return CCMenu::ccTouchBegan(touch, event);
+    }
+
+    void ccTouchMoved(CCTouch* touch, CCEvent* event) override {
+        CCPoint delta = touch->getLocation() - m_touchStart;
+        if (delta.getLength() > 6.f) {
+            m_isDragging = true;
+            CCPoint newPos = m_menuStart + delta;
+            this->setPosition(newPos);
+            CounterState::admPosX = newPos.x;
+            CounterState::admPosY = newPos.y;
+        }
+        if (!m_isDragging) {
+            CCMenu::ccTouchMoved(touch, event);
+        }
+    }
+
+    void ccTouchEnded(CCTouch* touch, CCEvent* event) override {
+        if (m_isDragging) {
+            Mod::get()->setSavedValue("adm-pos-x", CounterState::admPosX);
+            Mod::get()->setSavedValue("adm-pos-y", CounterState::admPosY);
+            m_selectedItem = nullptr;
+            m_state = kCCMenuStateWaiting;
+        } else {
+            CCMenu::ccTouchEnded(touch, event);
+        }
+    }
+};
+
+class $modify(MyPauseLayer, PauseLayer) {
+    void customSetup() {
+        PauseLayer::customSetup();
+
+        CounterState::loadRecordingFromDisk();
+        auto winSize = CCDirector::sharedDirector()->getWinSize();
+
+        auto admLabel = CCLabelBMFont::create("ADM", "bigFont.fnt");
+        admLabel->setScale(0.42f);
+        auto spr = CircleButtonSprite::create(
+            admLabel,
+            CircleBaseColor::Green,
+            CircleBaseSize::Medium
+        );
+        spr->setScale(0.8f);
+
+        auto btn = CCMenuItemSpriteExtra::create(
+            spr,
+            this,
+            menu_selector(MyPauseLayer::onOpenCounterMenu)
+        );
+
+        auto menu = DraggableADMMenu::createWithItem(btn);
+        float startX = (CounterState::admPosX >= 0.f) ? CounterState::admPosX : (winSize.width - 42.f);
+        float startY = (CounterState::admPosY >= 0.f) ? CounterState::admPosY : (winSize.height - 110.f);
+        menu->setPosition({startX, startY});
+        menu->setZOrder(999);
+        this->addChild(menu);
+    }
+
+    void onOpenCounterMenu(CCObject*) {
+        CounterMenuPopup::create()->show();
+    }
+};
+
