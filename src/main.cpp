@@ -643,13 +643,14 @@ class $modify(MyPlayLayer, PlayLayer) {
     }
 };
 
-
-void processCommands(float dt, bool isHalfTick, bool isLastTick) {
-    if (auto basePlay = typeinfo_cast<PlayLayer*>(this)) {
-        static_cast<MyPlayLayer*>(basePlay)->onPhysicsTick();
+class $modify(MyGameLayer, GJBaseGameLayer) {
+    void processCommands(float dt, bool isHalfTick, bool isLastTick) {
+        if (auto basePlay = typeinfo_cast<PlayLayer*>(this)) {
+            static_cast<MyPlayLayer*>(basePlay)->onPhysicsTick();
+        }
+        GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
     }
-    GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
-}
+
     void handleButton(bool down, int button, bool isPlayer1) {
         GJBaseGameLayer::handleButton(down, button, isPlayer1);
 
