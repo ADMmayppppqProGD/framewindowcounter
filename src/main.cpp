@@ -267,8 +267,491 @@ protected:
         return true;
     }
 
-    void refreshStatus() {
+        void refreshStatus() {
         const auto& target = !CounterState::savedClicks.empty()
             ? CounterState::savedClicks
             : CounterState::currentClicks;
+
+        if (CounterState::isAnalyzing && !target.empty()) {
+            int pct = int((CounterState::analysisIndex * 100) / target.size());
+            m_statusLabel->setString(
+                fmt::format("Analyzing... {}% ({}/{})\nPress Pause or Leave to save progress",
+                pct, CounterState::analysisIndex, target.size()).c_str()
+            );
+        } else if (CounterState::analysisIndex > 0 && CounterState::analysisIndex < target.size()) {
+            int pct = int((CounterState::analysisIndex * 100) / target.size());
+            m_statusLabel->setString(
+                fmt::format("Saved Analysis Paused at {}% - Press Analyze to continue!", pct).c_str()
+            );
+        } else {
+            m_statusLabel->setString(
+                fmt::format("Input+Frame Fix Active | Macro Clicks: {}\nDrag ADM icon in Pause Menu to move it",
+                CounterState::savedClicks.size()).c_str()
+            );
+        }
+    }
+
+    void update(float dt) override {
+        if (!CounterState::isAnalyzing || CounterState::analysisPaused) return;
+
+        const auto& target = !CounterState::savedClicks.empty()
+            ? CounterState::savedClicks
+            : CounterState::currentClicks;
+
+        if (target.empty()) {
+            CounterState::isAnalyzing = false;
+            return;
+        }
+
+        size_t stepEnd = std::min(target.size(), CounterState::analysisIndex + 2);
+        for (; CounterState::analysisIndex < stepEnd; ++CounterState::analysisIndex) {
+            const auto& act = target[CounterState::analysisIndex];
+            if (act.down) {
+                if (CounterState::analysisPrevFrame >= 0.0) {
+                    CounterState::savedAnalysisRows.addDelta(act.frame - CounterState::analysisPrevFrame);
+                } else {
+                    CounterState::savedAnalysisRows.addDelta(act.frame);
+                }
+                CounterState::analysisPrevFrame = act.frame;
+            }
+        }
+
+        refreshStatus();
+
+        if (CounterState::analysisIndex >= target.size()) {
+            CounterState::isAnalyzing = false;
+            CounterState::analysisPaused = false;
+            showFinalAnalysisReport();
+            CounterState::analysisIndex = 0;
+            CounterState::analysisPrevFrame = -1.0;
+            CounterState::savedAnalysisRows.reset();
+            refreshStatus();
+        }
+    }
+
+    void showFinalAnalysisReport() {
+        const auto& counts = CounterState::savedAnalysisRows;
+        std::string details;
+        size_t showLimit = std::min<size_t>(counts.deltas.size(), 12);
+        for (size_t i = 0; i < showLimit; ++i) {
+            details += fmt::format("{:.2f}f", counts.deltas[i]);
+            if (i + 1 < showLimit) details += ", ";
+        }
+        if (counts.deltas.size() > showLimit) details += "...";
+
+        std::string report = fmt::format(
+            "{}\n\nFrames (0.01): {}",
+            counts.formatRows(),
+            details.empty() ? "0.00f" : details
+        );
+        FLAlertLayer::create("Analysis Complete", report, "OK")->show();
+    }
+
+    void onRecord(CCObject*) {
+        CounterState::mode = CounterMode::Record;
+        CounterState::currentClicks.clear();
+        CounterState::playbackIndex = 0;
+        Notification::create("Recording started (Input + Frame Fix)!", NotificationIcon::Info)->show();
+        this->onClose(nullptr);
+    }
+
+    void onStopAndSave(CCObject*) {
+        if (CounterState::currentClicks.empty() && CounterState::savedClicks.empty()) {
+            FLAlertLayer::create("Stop & Save", "No clicks recorded yet!", "OK")->show();
+            return;
+        }
+        if (!CounterState::currentClicks.empty()) {
+            CounterState::savedClicks = CounterState::currentClicks;
+            CounterState::saveRecordingToMacros();
+        }
+        CounterState::mode = CounterMode::None;
+        CounterState::analysisIndex = 0;
+        CounterState::analysisPrevFrame = -1.0;
+        CounterState::savedAnalysisRows.reset();
+        refreshStatus();
+        Notification::create(
+            fmt::format("Saved to macros folder ({} clicks)!", CounterState::savedClicks.size()),
+            NotificationIcon::Success
+        )->show();
+    }
+
+    void onOpenMacros(CCObject*) {
+        auto dir = CounterState::getMacrosDir();
+        file::openFolder(dir);
+    }
+
+    void onAnalyze(CCObject*) {
+        CounterState::loadRecordingFromMacros();
+        const auto& target = !CounterState::savedClicks.empty()
+            ? CounterState::savedClicks
+            : CounterState::currentClicks;
+
+        if (target.empty()) {
+            FLAlertLayer::create("Analyze", "No macro found in macros folder. Record first!", "OK")->show();
+            return;
+        }
+
+        if (CounterState::analysisIndex > 0 && CounterState::analysisIndex < target.size()) {
+            CounterState::isAnalyzing = true;
+            CounterState::analysisPaused = false;
+            Notification::create("Resuming saved analysis...", NotificationIcon::Info)->show();
+        } else {
+            CounterState::analysisIndex = 0;
+            CounterState::analysisPrevFrame = -1.0;
+            CounterState::savedAnalysisRows.reset();
+            CounterState::isAnalyzing = true;
+            CounterState::analysisPaused = false;
+        }
+        refreshStatus();
+    }
+
+    void onPauseAnalyze(CCObject*) {
+        if (!CounterState::isAnalyzing) {
+            Notification::create("Nothing is currently analyzing.", NotificationIcon::Warning)->show();
+            return;
+        }
+        CounterState::analysisPaused = true;
+        CounterState::isAnalyzing = false;
+        refreshStatus();
+        Notification::create("Analysis paused & saved!", NotificationIcon::Info)->show();
+    }
+
+    void onLeaveAnalyze(CCObject*) {
+        if (CounterState::isAnalyzing || CounterState::analysisIndex > 0) {
+            CounterState::analysisPaused = true;
+            CounterState::isAnalyzing = false;
+            Notification::create("Left analysis - progress saved!", NotificationIcon::Info)->show();
+        }
+        this->onClose(nullptr);
+    }
+
+    void onWatch(CCObject*) {
+        CounterState::loadRecordingFromMacros();
+        if (CounterState::savedClicks.empty() && CounterState::currentClicks.empty()) {
+            FLAlertLayer::create("Watch", "No saved macro found in macros folder!", "OK")->show();
+            return;
+        }
+        if (CounterState::savedClicks.empty()) {
+            CounterState::savedClicks = CounterState::currentClicks;
+        }
+
+        CounterState::mode = CounterMode::Watch;
+        CounterState::playbackIndex = 0;
+
+        if (auto playLayer = PlayLayer::get()) {
+            playLayer->resetLevel();
+        }
+        Notification::create("Watch active (Input + Frame Fix)!", NotificationIcon::Success)->show();
+        this->onClose(nullptr);
+    }
+
+    void onToggleHitboxes(CCObject* sender) {
+        CounterState::hitboxesEnabled = !CounterState::hitboxesEnabled;
+        auto btn = static_cast<CCMenuItemSpriteExtra*>(sender);
+        btn->setNormalImage(ButtonSprite::create(
+            CounterState::hitboxesEnabled ? "Hitboxes: ON" : "Hitboxes: OFF",
+            "goldFont.fnt", "GJ_button_01.png", 0.56f
+        ));
+    }
+
+    void onToggleStepper(CCObject* sender) {
+        CounterState::frameStepperEnabled = !CounterState::frameStepperEnabled;
+        CounterState::stepOneFrameRequested = false;
+        auto btn = static_cast<CCMenuItemSpriteExtra*>(sender);
+        btn->setNormalImage(ButtonSprite::create(
+            CounterState::frameStepperEnabled ? "Stepper: ON" : "Stepper: OFF",
+            "goldFont.fnt", "GJ_button_01.png", 0.56f
+        ));
+    }
+
+    void onBotSearch(CCObject*) {
+        auto detected = CounterState::detectBotMods();
+        std::string result;
+        if (detected.empty()) {
+            result = "Clean! None of xdBot, Eclipse, Silicate, GDH, or Jadelite were detected.";
+        } else {
+            result = "Bot / Cheat Mods Detected:\n";
+            for (const auto& name : detected) {
+                result += fmt::format("- {}\n", name);
+            }
+        }
+        FLAlertLayer::create("Bot Search Scanner", result, "OK")->show();
+    }
+
+public:
+    static CounterMenuPopup* create() {
+        auto ret = new CounterMenuPopup();
+        if (ret && ret->init()) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+};
+class $modify(MyPlayLayer, PlayLayer) {
+    struct Fields {
+        int m_physicsTick = 0;
+        double m_lastClickFrame = 0.0;
+        int m_clickCount = 0;
+        CCLabelBMFont* m_counterLabel = nullptr;
+        CCDrawNode* m_hitboxDraw = nullptr;
+        CCMenu* m_stepperMenu = nullptr;
+        std::vector<int> m_checkpointTicks;
+    };
+
+    bool init(GJGameLevel* level, bool dontCreateObjects) {
+        if (!PlayLayer::init(level, dontCreateObjects)) return false;
+
+        CounterState::loadRecordingFromMacros();
+        auto winSize = CCDirector::sharedDirector()->getWinSize();
+
+        m_fields->m_counterLabel = CCLabelBMFont::create("", "chatFont.fnt");
+        m_fields->m_counterLabel->setAnchorPoint({0.f, 1.f});
+        m_fields->m_counterLabel->setAlignment(kCCTextAlignmentLeft);
+        m_fields->m_counterLabel->setPosition({12.f, winSize.height - 35.f});
+        m_fields->m_counterLabel->setScale(0.65f);
+        m_fields->m_counterLabel->setZOrder(999);
+        this->addChild(m_fields->m_counterLabel);
+
+        m_fields->m_hitboxDraw = CCDrawNode::create();
+        m_fields->m_hitboxDraw->setZOrder(998);
+        if (m_objectLayer) {
+            m_objectLayer->addChild(m_fields->m_hitboxDraw);
+        }
+
+        auto stepSpr = ButtonSprite::create("Step +1f", "goldFont.fnt", "GJ_button_01.png", 0.6f);
+        auto stepBtn = CCMenuItemSpriteExtra::create(stepSpr, this, menu_selector(MyPlayLayer::onStepFrame));
+        m_fields->m_stepperMenu = CCMenu::createWithItem(stepBtn);
+        m_fields->m_stepperMenu->setPosition({winSize.width - 55.f, 35.f});
+        m_fields->m_stepperMenu->setZOrder(1000);
+        m_fields->m_stepperMenu->setVisible(CounterState::frameStepperEnabled);
+        this->addChild(m_fields->m_stepperMenu);
+
+        updateCounterDisplay();
+        return true;
+    }
+
+    void onStepFrame(CCObject*) {
+        CounterState::stepOneFrameRequested = true;
+    }
+
+    void updateHitboxBorders() {
+        if (!m_fields->m_hitboxDraw) return;
+        m_fields->m_hitboxDraw->clear();
+
+        if (!CounterState::hitboxesEnabled || !m_player1) return;
+
+        auto drawBox = [&](CCRect rect, ccColor4F color) {
+            CCPoint verts[4] = {
+                {rect.getMinX(), rect.getMinY()},
+                {rect.getMinX(), rect.getMaxY()},
+                {rect.getMaxX(), rect.getMaxY()},
+                {rect.getMaxX(), rect.getMinY()}
+            };
+            m_fields->m_hitboxDraw->drawPolygon(verts, 4, {0.f, 0.f, 0.f, 0.f}, 1.2f, color);
+        };
+
+        drawBox(m_player1->getObjectRect(), {0.f, 1.f, 0.f, 1.f});
+        if (m_player2 && m_gameState.m_isDualMode) {
+            drawBox(m_player2->getObjectRect(), {0.f, 0.8f, 1.f, 1.f});
+        }
+
+        if (m_sections.empty()) return;
+        CCPoint pPos = m_player1->getPosition();
+        CCArrayExt<GameObject*> objects(m_objects);
+        for (auto* obj : objects) {
+            if (!obj || std::abs(obj->getPositionX() - pPos.x) > 300.f) continue;
+            if (obj->m_objectType == GameObjectType::Hazard || obj->m_objectType == GameObjectType::AnimatedHazard) {
+                drawBox(obj->getObjectRect(), {1.f, 0.15f, 0.15f, 0.95f});
+            } else if (obj->m_objectType == GameObjectType::Solid) {
+                drawBox(obj->getObjectRect(), {0.2f, 0.5f, 1.f, 0.85f});
+            }
+        }
+    }
+
+    void updateCounterDisplay() {
+        if (!m_fields->m_counterLabel) return;
+
+        double currentFrame = std::round((double(m_fields->m_physicsTick) / 4.0) * 100.0) / 100.0;
+
+        if (CounterState::mode == CounterMode::Watch) {
+            auto counts = CounterState::computeRowsUpTo(
+                CounterState::savedClicks,
+                CounterState::playbackIndex
+            );
+            std::string text = fmt::format(
+                "[WATCH - FrameFix] Frame: {:.2f}\n{}",
+                currentFrame,
+                counts.formatRows()
+            );
+            m_fields->m_counterLabel->setString(text.c_str());
+        } else if (CounterState::mode == CounterMode::Record) {
+            double delta = currentFrame - m_fields->m_lastClickFrame;
+            std::string text = fmt::format(
+                "[REC] Click #{} | Frame: {:.2f} (+{:.2f}f)",
+                m_fields->m_clickCount,
+                currentFrame,
+                delta
+            );
+            m_fields->m_counterLabel->setString(text.c_str());
+        } else {
+            m_fields->m_counterLabel->setString("");
+        }
+    }
+
+    void postUpdate(float dt) {
+        if (m_fields->m_stepperMenu) {
+            m_fields->m_stepperMenu->setVisible(CounterState::frameStepperEnabled);
+        }
+
+        if (CounterState::frameStepperEnabled) {
+            if (!CounterState::stepOneFrameRequested) {
+                updateHitboxBorders();
+                return;
+            }
+            CounterState::stepOneFrameRequested = false;
+            dt = 1.f / 60.f;
+        }
+
+        PlayLayer::postUpdate(dt);
+        updateHitboxBorders();
+    }
+
+    void storeCheckpoint(CheckpointObject* cp) {
+        PlayLayer::storeCheckpoint(cp);
+        m_fields->m_checkpointTicks.push_back(m_fields->m_physicsTick);
+    }
+
+    void removeCheckpoint(bool first) {
+        PlayLayer::removeCheckpoint(first);
+        if (!m_fields->m_checkpointTicks.empty()) {
+            if (first) {
+                m_fields->m_checkpointTicks.erase(m_fields->m_checkpointTicks.begin());
+            } else {
+                m_fields->m_checkpointTicks.pop_back();
+            }
+        }
+    }
+
+    void resetLevel() {
+        PlayLayer::resetLevel();
+
+        if (m_isPracticeMode && !m_fields->m_checkpointTicks.empty()) {
+            int cpTick = m_fields->m_checkpointTicks.back();
+            m_fields->m_physicsTick = cpTick;
+
+            if (CounterState::mode == CounterMode::Record) {
+                while (!CounterState::currentClicks.empty() &&
+                       CounterState::currentClicks.back().tick > cpTick) {
+                    CounterState::currentClicks.pop_back();
+                }
+                m_fields->m_clickCount = int(CounterState::currentClicks.size());
+                m_fields->m_lastClickFrame = CounterState::currentClicks.empty()
+                    ? 0.0
+                    : CounterState::currentClicks.back().frame;
+            }
+        } else {
+            m_fields->m_physicsTick = 0;
+            m_fields->m_lastClickFrame = 0.0;
+            m_fields->m_clickCount = 0;
+            m_fields->m_checkpointTicks.clear();
+            CounterState::playbackIndex = 0;
+
+            if (CounterState::mode == CounterMode::Record) {
+                CounterState::currentClicks.clear();
+            }
+        }
+        updateCounterDisplay();
+    }
+
+    void levelComplete() {
+        PlayLayer::levelComplete();
+
+        if (CounterState::mode == CounterMode::Record && !CounterState::currentClicks.empty()) {
+            CounterState::savedClicks = CounterState::currentClicks;
+            CounterState::saveRecordingToMacros();
+            CounterState::mode = CounterMode::None;
+            Notification::create("Level beaten! Saved to macros folder.", NotificationIcon::Success)->show();
+        }
+    }
+
+    void onPhysicsTick() {
+        if (CounterState::mode == CounterMode::Watch) {
+            while (CounterState::playbackIndex < CounterState::savedClicks.size() &&
+                   CounterState::savedClicks[CounterState::playbackIndex].tick <= m_fields->m_physicsTick) {
+                const auto& action = CounterState::savedClicks[CounterState::playbackIndex];
+
+                if (CounterState::frameFixEnabled && m_player1) {
+                    m_player1->setPosition({action.x, action.y});
+                    m_player1->m_yVelocity = action.yVel;
+                    m_player1->setRotation(action.rotation);
+                }
+
+                CounterState::isReplayingInput = true;
+                GJBaseGameLayer::handleButton(action.down, 1, true);
+                CounterState::isReplayingInput = false;
+
+                CounterState::playbackIndex++;
+            }
+            updateCounterDisplay();
+        }
+        m_fields->m_physicsTick++;
+    }
+
+    void handleInputEvent(bool down) {
+        if (CounterState::isReplayingInput) return;
+
+        double currentFrame = std::round((double(m_fields->m_physicsTick) / 4.0) * 100.0) / 100.0;
+
+        if (CounterState::mode == CounterMode::Record && m_player1) {
+            CounterState::currentClicks.push_back({
+                m_fields->m_physicsTick,
+                currentFrame,
+                down,
+                m_player1->getPositionX(),
+                m_player1->getPositionY(),
+                m_player1->m_yVelocity,
+                m_player1->getRotation()
+            });
+        }
+
+        if (down) {
+            m_fields->m_lastClickFrame = currentFrame;
+            m_fields->m_clickCount++;
+            updateCounterDisplay();
+        }
+    }
+};
+
+class $modify(MyGameLayer, GJBaseGameLayer) {
+    void processCommands(float dt, bool isHalfTick, bool isLastTick) {
+        if (auto basePlay = typeinfo_cast<PlayLayer*>(this)) {
+            static_cast<MyPlayLayer*>(basePlay)->onPhysicsTick();
+        }
+        GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
+    }
+
+    void handleButton(bool down, int button, bool isPlayer1) {
+        if (CounterState::mode == CounterMode::Watch && !CounterState::isReplayingInput) {
+            return;
+        }
+        GJBaseGameLayer::handleButton(down, button, isPlayer1);
+
+        if (isPlayer1 && button == 1) {
+            if (auto basePlay = typeinfo_cast<PlayLayer*>(this)) {
+                static_cast<MyPlayLayer*>(basePlay)->handleInputEvent(down);
+            }
+        }
+    }
+};
+
+class DraggableADMMenu : public CCMenu {
+public:
+    bool m_isDragging = false;
+    CCPoint m_touchStart;
+    CCPoint m_menuStart;
+
+    static DraggableADMMenu* createWithItem(CCMenuItem* item) {
+
 
