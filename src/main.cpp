@@ -90,8 +90,8 @@ namespace CounterState {
     float admPosX = -1.f;
     float admPosY = -1.f;
 
-    std::filesystem::path getSavePath() {
-        return Mod::get()->getSaveDir() / "adm_recording_v115.txt";
+      std::string getSavePath() {
+        return (Mod::get()->getSaveDir() / "adm_recording_v115.txt").string();
     }
 
     void saveRecordingToDisk() {
