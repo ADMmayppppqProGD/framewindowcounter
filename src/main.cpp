@@ -377,7 +377,7 @@ protected:
 
     void onOpenMacros(CCObject*) {
         auto dir = CounterState::getMacrosDir();
-        file::openFolder(dir);
+        file::openFolder(dir.string());
     }
 
     void onAnalyze(CCObject*) {
@@ -752,6 +752,81 @@ public:
     CCPoint m_touchStart;
     CCPoint m_menuStart;
 
-    static DraggableADMMenu* createWithItem(CCMenuItem* item) {
+        static DraggableADMMenu* createWithItem(CCMenuItem* item) {
+        auto ret = new DraggableADMMenu();
+        if (ret && ret->initWithArray(CCArray::createWithObject(item))) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
 
+    bool ccTouchBegan(CCTouch* touch, CCEvent* event) override {
+        m_touchStart = touch->getLocation();
+        m_menuStart = this->getPosition();
+        m_isDragging = false;
+        return CCMenu::ccTouchBegan(touch, event);
+    }
+
+    void ccTouchMoved(CCTouch* touch, CCEvent* event) override {
+        CCPoint delta = touch->getLocation() - m_touchStart;
+        if (delta.getLength() > 6.f) {
+            m_isDragging = true;
+            CCPoint newPos = m_menuStart + delta;
+            this->setPosition(newPos);
+            CounterState::admPosX = newPos.x;
+            CounterState::admPosY = newPos.y;
+        }
+        if (!m_isDragging) {
+            CCMenu::ccTouchMoved(touch, event);
+        }
+    }
+
+    void ccTouchEnded(CCTouch* touch, CCEvent* event) override {
+        if (m_isDragging) {
+            Mod::get()->setSavedValue("adm-pos-x", CounterState::admPosX);
+            Mod::get()->setSavedValue("adm-pos-y", CounterState::admPosY);
+            m_pSelectedItem = nullptr;
+            m_eState = kCCMenuStateWaiting;
+        } else {
+            CCMenu::ccTouchEnded(touch, event);
+        }
+    }
+};
+
+class $modify(MyPauseLayer, PauseLayer) {
+    void customSetup() {
+        PauseLayer::customSetup();
+
+        CounterState::loadRecordingFromMacros();
+        auto winSize = CCDirector::sharedDirector()->getWinSize();
+
+        auto admLabel = CCLabelBMFont::create("ADM", "bigFont.fnt");
+        admLabel->setScale(0.42f);
+        auto spr = CircleButtonSprite::create(
+            admLabel,
+            CircleBaseColor::Green,
+            CircleBaseSize::Medium
+        );
+        spr->setScale(0.8f);
+
+        auto btn = CCMenuItemSpriteExtra::create(
+            spr,
+            this,
+            menu_selector(MyPauseLayer::onOpenCounterMenu)
+        );
+
+        auto menu = DraggableADMMenu::createWithItem(btn);
+        float startX = (CounterState::admPosX >= 0.f) ? CounterState::admPosX : (winSize.width - 42.f);
+        float startY = (CounterState::admPosY >= 0.f) ? CounterState::admPosY : (winSize.height - 110.f);
+        menu->setPosition({startX, startY});
+        menu->setZOrder(999);
+        this->addChild(menu);
+    }
+
+    void onOpenCounterMenu(CCObject*) {
+        CounterMenuPopup::create()->show();
+    }
+};
 
