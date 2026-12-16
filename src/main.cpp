@@ -634,16 +634,16 @@ class $modify(MyPlayLayer, PlayLayer) {
             m_fields->m_checkpointTicks.clear();
             CounterState::playbackIndex = 0;
 
-            if (CounterState::mode == CounterMode::Record) {
+                        if (CounterState::mode == CounterMode::Record) {
                 CounterState::currentClicks.clear();
             }
         }
         updateCounterDisplay();
-    
-    void levelComplete() {
-        PlayLayer::levelComplete();
+    }
 
+    void levelComplete() {
         if (CounterState::mode == CounterMode::Record && !CounterState::currentClicks.empty()) {
+            PlayLayer::levelComplete();
             CounterState::savedClicks = CounterState::currentClicks;
             CounterState::saveRecordingToDisk();
             CounterState::mode = CounterMode::None;
