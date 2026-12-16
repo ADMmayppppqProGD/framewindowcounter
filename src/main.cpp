@@ -463,13 +463,14 @@ public:
 };
 
 class $modify(MyPlayLayer, PlayLayer) {
-    struct Fields {
+        struct Fields {
         int m_physicsTick = 0;
         double m_lastClickFrame = 0.0;
         int m_clickCount = 0;
         CCLabelBMFont* m_counterLabel = nullptr;
         CCDrawNode* m_hitboxDraw = nullptr;
         CCMenu* m_stepperMenu = nullptr;
+        std::vector<int> m_checkpointTicks;
     };
 
     bool init(GJGameLevel* level, bool dontCreateObjects) {
@@ -591,19 +592,54 @@ class $modify(MyPlayLayer, PlayLayer) {
         updateHitboxBorders();
     }
 
-    void resetLevel() {
-        PlayLayer::resetLevel();
-        m_fields->m_physicsTick = 0;
-        m_fields->m_lastClickFrame = 0.0;
-        m_fields->m_clickCount = 0;
-        CounterState::playbackIndex = 0;
-
-        if (CounterState::mode == CounterMode::Record) {
-            CounterState::currentClicks.clear();
-        }
-        updateCounterDisplay();
+        void storeCheckpoint(CheckpointObject* cp) {
+        PlayLayer::storeCheckpoint(cp);
+        m_fields->m_checkpointTicks.push_back(m_fields->m_physicsTick);
     }
 
+    void removeCheckpoint(bool first) {
+        PlayLayer::removeCheckpoint(first);
+        if (!m_fields->m_checkpointTicks.empty()) {
+            if (first) {
+                m_fields->m_checkpointTicks.erase(m_fields->m_checkpointTicks.begin());
+            } else {
+                m_fields->m_checkpointTicks.pop_back();
+            }
+        }
+    }
+
+    void resetLevel() {
+        PlayLayer::resetLevel();
+
+        if (m_isPracticeMode && !m_fields->m_checkpointTicks.empty()) {
+            // Rewind to the last checkpoint tick instead of wiping all clicks!
+            int cpTick = m_fields->m_checkpointTicks.back();
+            m_fields->m_physicsTick = cpTick;
+
+            if (CounterState::mode == CounterMode::Record) {
+                while (!CounterState::currentClicks.empty() &&
+                       CounterState::currentClicks.back().tick > cpTick) {
+                    CounterState::currentClicks.pop_back();
+                }
+                m_fields->m_clickCount = static_cast<int>(CounterState::currentClicks.size());
+                m_fields->m_lastClickFrame = CounterState::currentClicks.empty()
+                    ? 0.0
+                    : CounterState::currentClicks.back().frame;
+            }
+        } else {
+            // Full restart from 0%
+            m_fields->m_physicsTick = 0;
+            m_fields->m_lastClickFrame = 0.0;
+            m_fields->m_clickCount = 0;
+            m_fields->m_checkpointTicks.clear();
+            CounterState::playbackIndex = 0;
+
+            if (CounterState::mode == CounterMode::Record) {
+                CounterState::currentClicks.clear();
+            }
+        }
+        updateCounterDisplay();
+    
     void levelComplete() {
         PlayLayer::levelComplete();
 
