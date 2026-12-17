@@ -726,6 +726,9 @@ protected:
         if (auto playLayer = PlayLayer::get()) {
             playLayer->resetLevel();
         }
+                Notification::create("Watch active (240Hz Input+Frame Fix)!", NotificationIcon::Success)->show();
+        this->onClose(nullptr);
+    }
     void onToggleHitboxes(CCObject*) {
         CounterState::hitboxesEnabled = !CounterState::hitboxesEnabled;
         rebuildTabUI();
