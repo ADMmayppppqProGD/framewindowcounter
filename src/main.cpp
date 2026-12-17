@@ -492,3 +492,237 @@ protected:
         refreshStatus();
     }
 
+    void onTabMain(CCObject*) { CounterState::activeTab = MenuTab::Main; rebuildTabUI(); }
+    void onTabPractice(CCObject*) { CounterState::activeTab = MenuTab::PracticeTools; rebuildTabUI(); }
+    void onTabRows(CCObject*) { CounterState::activeTab = MenuTab::Rows; rebuildTabUI(); }
+
+    void onAdd17PlusRow(CCObject*) {
+        CounterState::rowDefs.push_back({"17+", 17.0, 10000.0, 0});
+        CounterState::saveRowDefs();
+        rebuildTabUI();
+        Notification::create("Added 17+ row (17 to 10000)!", NotificationIcon::Success)->show();
+    }
+
+    void onAddCustomRow(CCObject*) {
+        if (!m_minInput || !m_maxInput) return;
+        double mn = std::clamp(std::atof(m_minInput->getString().c_str()), 0.0, 10000.0);
+        std::string maxStr = m_maxInput->getString();
+        double mx = maxStr.empty() ? 10000.0 : std::clamp(std::atof(maxStr.c_str()), 0.0, 10000.0);
+        if (mx < mn) std::swap(mn, mx);
+
+        std::string lbl = (mx >= 10000.0)
+            ? fmt::format("{:.0f}+", mn)
+            : fmt::format("{:.0f}-{:.0f}", mn, mx);
+
+        CounterState::rowDefs.push_back({lbl, mn, mx, 0});
+        CounterState::saveRowDefs();
+        rebuildTabUI();
+        Notification::create(fmt::format("Added row [{}]!", lbl), NotificationIcon::Success)->show();
+    }
+
+    void onChangeRow(CCObject*) {
+        if (!m_editIdxInput || !m_minInput || !m_maxInput) return;
+        int idx = std::atoi(m_editIdxInput->getString().c_str()) - 1;
+        if (idx < 0 || idx >= int(CounterState::rowDefs.size())) {
+            FLAlertLayer::create("Change Row", "Enter a valid Row # (1 to total rows).", "OK")->show();
+            return;
+        }
+        double mn = std::clamp(std::atof(m_minInput->getString().c_str()), 0.0, 10000.0);
+        std::string maxStr = m_maxInput->getString();
+        double mx = maxStr.empty() ? 10000.0 : std::clamp(std::atof(maxStr.c_str()), 0.0, 10000.0);
+        if (mx < mn) std::swap(mn, mx);
+
+        std::string lbl = (mx >= 10000.0)
+            ? fmt::format("{:.0f}+", mn)
+            : fmt::format("{:.0f}-{:.0f}", mn, mx);
+
+        CounterState::rowDefs[idx] = {lbl, mn, mx, 0};
+        CounterState::saveRowDefs();
+        rebuildTabUI();
+        Notification::create(fmt::format("Updated Row #{} to [{}]!", idx + 1, lbl), NotificationIcon::Success)->show();
+    }
+
+    void onResetRows(CCObject*) {
+        CounterState::rowDefs = {
+            {"0-1", 0.0, 1.0, 0},
+            {"1-2", 1.01, 2.0, 0},
+            {"2-3", 2.01, 3.0, 0},
+            {"3-4", 3.01, 4.0, 0},
+            {"5-6", 5.0, 6.0, 0},
+            {"7-9", 7.0, 9.0, 0},
+            {"10-16", 10.0, 16.0, 0},
+            {"17+", 17.0, 10000.0, 0}
+        };
+        CounterState::saveRowDefs();
+        rebuildTabUI();
+        Notification::create("Rows reset to defaults!", NotificationIcon::Info)->show();
+    }
+
+    void refreshStatus() {
+        const auto& target = !CounterState::savedClicks.empty()
+            ? CounterState::savedClicks
+            : CounterState::currentClicks;
+
+        if (CounterState::isAnalyzing && !target.empty()) {
+            int pct = int((CounterState::analysisIndex * 100) / target.size());
+            m_statusLabel->setString(
+                fmt::format("Analyzing 240Hz... {}% ({}/{}) | Pause or Leave to save",
+                pct, CounterState::analysisIndex, target.size()).c_str()
+            );
+        } else if (CounterState::analysisIndex > 0 && CounterState::analysisIndex < target.size()) {
+            int pct = int((CounterState::analysisIndex * 100) / target.size());
+            m_statusLabel->setString(
+                fmt::format("Saved Analysis Paused at {}% - Press Analyze to continue!", pct).c_str()
+            );
+        } else {
+            m_statusLabel->setString(
+                fmt::format("240Hz (1) Input+Frame Fix | Macro Actions: {} | Drag ADM icon to move",
+                CounterState::savedClicks.size()).c_str()
+            );
+        }
+    }
+
+    void update(float dt) override {
+        if (!CounterState::isAnalyzing || CounterState::analysisPaused) return;
+
+        const auto& target = !CounterState::savedClicks.empty()
+            ? CounterState::savedClicks
+            : CounterState::currentClicks;
+
+        if (target.empty()) {
+            CounterState::isAnalyzing = false;
+            return;
+        }
+
+        size_t stepEnd = std::min(target.size(), CounterState::analysisIndex + 2);
+        for (; CounterState::analysisIndex < stepEnd; ++CounterState::analysisIndex) {
+            const auto& act = target[CounterState::analysisIndex];
+            if (act.down) {
+                double gap = (CounterState::analysisPrevPressFrame >= 0.0)
+                    ? (act.frame - CounterState::analysisPrevPressFrame)
+                    : act.frame;
+                CounterState::savedAnalysis.addDelta(gap, true);
+                CounterState::analysisPrevPressFrame = act.frame;
+            } else {
+                double gap = (CounterState::analysisPrevReleaseFrame >= 0.0)
+                    ? (act.frame - CounterState::analysisPrevReleaseFrame)
+                    : act.frame;
+                CounterState::savedAnalysis.addDelta(gap, false);
+                CounterState::analysisPrevReleaseFrame = act.frame;
+            }
+        }
+
+        refreshStatus();
+
+        if (CounterState::analysisIndex >= target.size()) {
+            CounterState::isAnalyzing = false;
+            CounterState::analysisPaused = false;
+            std::string report = NanGDAnalyzerHelper::buildNanGDReport(CounterState::savedAnalysis);
+            FLAlertLayer::create("NanGD Frame Analysis (240Hz)", report, "OK")->show();
+            CounterState::analysisIndex = 0;
+            CounterState::analysisPrevPressFrame = -1.0;
+            CounterState::analysisPrevReleaseFrame = -1.0;
+            CounterState::savedAnalysis.rows = CounterState::rowDefs;
+            CounterState::savedAnalysis.resetCounts();
+            refreshStatus();
+        }
+    }
+
+    void onRecord(CCObject*) {
+        CounterState::mode = CounterMode::Record;
+        CounterState::currentClicks.clear();
+        CounterState::playbackIndex = 0;
+        Notification::create("Recording started at 240Hz!", NotificationIcon::Info)->show();
+        this->onClose(nullptr);
+    }
+
+    void onStopAndSave(CCObject*) {
+        if (CounterState::currentClicks.empty() && CounterState::savedClicks.empty()) {
+            FLAlertLayer::create("Stop & Save", "No clicks or releases recorded yet!", "OK")->show();
+            return;
+        }
+        if (!CounterState::currentClicks.empty()) {
+            CounterState::savedClicks = CounterState::currentClicks;
+            CounterState::saveRecordingToMacros();
+        }
+        CounterState::mode = CounterMode::None;
+        CounterState::analysisIndex = 0;
+        CounterState::analysisPrevPressFrame = -1.0;
+        CounterState::analysisPrevReleaseFrame = -1.0;
+        CounterState::savedAnalysis.rows = CounterState::rowDefs;
+        CounterState::savedAnalysis.resetCounts();
+        refreshStatus();
+        Notification::create(
+            fmt::format("Saved {} actions to macros folder!", CounterState::savedClicks.size()),
+            NotificationIcon::Success
+        )->show();
+    }
+
+    void onOpenMacros(CCObject*) {
+        auto dir = CounterState::getMacrosDir();
+        file::openFolder(dir.string());
+    }
+
+    void onAnalyze(CCObject*) {
+        CounterState::loadSettingsAndMacros();
+        const auto& target = !CounterState::savedClicks.empty()
+            ? CounterState::savedClicks
+            : CounterState::currentClicks;
+
+        if (target.empty()) {
+            FLAlertLayer::create("Analyze", "No macro found in macros folder. Record first!", "OK")->show();
+            return;
+        }
+
+        if (CounterState::analysisIndex > 0 && CounterState::analysisIndex < target.size()) {
+            CounterState::isAnalyzing = true;
+            CounterState::analysisPaused = false;
+            Notification::create("Resuming saved analysis...", NotificationIcon::Info)->show();
+        } else {
+            CounterState::analysisIndex = 0;
+            CounterState::analysisPrevPressFrame = -1.0;
+            CounterState::analysisPrevReleaseFrame = -1.0;
+            CounterState::savedAnalysis.rows = CounterState::rowDefs;
+            CounterState::savedAnalysis.resetCounts();
+            CounterState::isAnalyzing = true;
+            CounterState::analysisPaused = false;
+        }
+        refreshStatus();
+    }
+
+    void onPauseAnalyze(CCObject*) {
+        if (!CounterState::isAnalyzing) {
+            Notification::create("Nothing is currently analyzing.", NotificationIcon::Warning)->show();
+            return;
+        }
+        CounterState::analysisPaused = true;
+        CounterState::isAnalyzing = false;
+        refreshStatus();
+        Notification::create("Analysis paused & saved!", NotificationIcon::Info)->show();
+    }
+
+    void onLeaveAnalyze(CCObject*) {
+        if (CounterState::isAnalyzing || CounterState::analysisIndex > 0) {
+            CounterState::analysisPaused = true;
+            CounterState::isAnalyzing = false;
+            Notification::create("Left analysis - progress saved!", NotificationIcon::Info)->show();
+        }
+        this->onClose(nullptr);
+    }
+
+    void onWatch(CCObject*) {
+        CounterState::loadSettingsAndMacros();
+        if (CounterState::savedClicks.empty() && CounterState::currentClicks.empty()) {
+            FLAlertLayer::create("Watch", "No saved macro found in macros folder!", "OK")->show();
+            return;
+        }
+        if (CounterState::savedClicks.empty()) {
+            CounterState::savedClicks = CounterState::currentClicks;
+        }
+
+        CounterState::mode = CounterMode::Watch;
+        CounterState::playbackIndex = 0;
+
+        if (auto playLayer = PlayLayer::get()) {
+            playLayer->resetLevel();
+        }
