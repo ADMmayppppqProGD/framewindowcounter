@@ -726,3 +726,458 @@ protected:
         if (auto playLayer = PlayLayer::get()) {
             playLayer->resetLevel();
         }
+    void onToggleHitboxes(CCObject*) {
+        CounterState::hitboxesEnabled = !CounterState::hitboxesEnabled;
+        rebuildTabUI();
+    }
+
+    void onToggleHitborders(CCObject*) {
+        CounterState::hitbordersEnabled = !CounterState::hitbordersEnabled;
+        rebuildTabUI();
+    }
+
+    void onToggleStepper(CCObject*) {
+        CounterState::frameStepperEnabled = !CounterState::frameStepperEnabled;
+        CounterState::stepOneFrameRequested = false;
+        rebuildTabUI();
+    }
+
+    void onBotSearch(CCObject*) {
+        auto detected = CounterState::detectBotMods();
+        std::string result;
+        if (detected.empty()) {
+            result = "Clean! None of xdBot, Eclipse, Silicate, GDH, or Jadelite were detected.";
+        } else {
+            result = "Bot / Cheat Mods Detected:\n";
+            for (const auto& name : detected) {
+                result += fmt::format("- {}\n", name);
+            }
+        }
+        FLAlertLayer::create("Bot Search Scanner", result, "OK")->show();
+    }
+
+public:
+    static CounterMenuPopup* create() {
+        auto ret = new CounterMenuPopup();
+        if (ret && ret->init()) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+};
+
+struct JadeCircleMarker {
+    CCPoint pos;
+    bool isPress;
+};
+
+class $modify(MyPlayLayer, PlayLayer) {
+    struct Fields {
+        int m_physicsTick = 0;
+        double m_lastActionFrame = 0.0;
+        int m_pressCount = 0;
+        int m_releaseCount = 0;
+        CCLabelBMFont* m_counterLabel = nullptr;
+        CCDrawNode* m_hitboxDraw = nullptr;
+        CCDrawNode* m_jadeCircleDraw = nullptr;
+        std::vector<JadeCircleMarker> m_jadeCircles;
+        CCMenu* m_stepperMenu = nullptr;
+        std::vector<int> m_checkpointTicks;
+    };
+
+    bool init(GJGameLevel* level, bool dontCreateObjects) {
+        if (!PlayLayer::init(level, dontCreateObjects)) return false;
+
+        CounterState::loadSettingsAndMacros();
+        auto winSize = CCDirector::sharedDirector()->getWinSize();
+
+        m_fields->m_counterLabel = CCLabelBMFont::create("", "goldFont.fnt");
+        m_fields->m_counterLabel->setAnchorPoint({0.f, 1.f});
+        m_fields->m_counterLabel->setAlignment(kCCTextAlignmentLeft);
+        m_fields->m_counterLabel->setPosition({34.f, winSize.height - 32.f});
+        m_fields->m_counterLabel->setScale(0.52f);
+        m_fields->m_counterLabel->setZOrder(999);
+        this->addChild(m_fields->m_counterLabel);
+
+        auto hzBadge = NanGDAnalyzerHelper::create240HzCircleBadge();
+        hzBadge->setPosition({18.f, winSize.height - 40.f});
+        hzBadge->setZOrder(999);
+        this->addChild(hzBadge);
+
+        m_fields->m_hitboxDraw = CCDrawNode::create();
+        m_fields->m_hitboxDraw->setZOrder(998);
+        if (m_objectLayer) {
+            m_objectLayer->addChild(m_fields->m_hitboxDraw);
+        }
+
+        m_fields->m_jadeCircleDraw = CCDrawNode::create();
+        m_fields->m_jadeCircleDraw->setZOrder(999);
+        if (m_objectLayer) {
+            m_objectLayer->addChild(m_fields->m_jadeCircleDraw);
+        }
+
+        auto stepSpr = ButtonSprite::create("Step +1f", "goldFont.fnt", "GJ_button_01.png", 0.6f);
+        auto stepBtn = CCMenuItemSpriteExtra::create(stepSpr, this, menu_selector(MyPlayLayer::onStepFrame));
+        m_fields->m_stepperMenu = CCMenu::createWithItem(stepBtn);
+        m_fields->m_stepperMenu->setPosition({winSize.width - 55.f, 35.f});
+        m_fields->m_stepperMenu->setZOrder(1000);
+        m_fields->m_stepperMenu->setVisible(CounterState::frameStepperEnabled);
+        this->addChild(m_fields->m_stepperMenu);
+
+        updateCounterDisplay();
+        return true;
+    }
+
+    void onStepFrame(CCObject*) {
+        CounterState::stepOneFrameRequested = true;
+    }
+
+    void updateHitboxesAndBorders() {
+        if (!m_fields->m_hitboxDraw) return;
+        m_fields->m_hitboxDraw->clear();
+
+        if ((!CounterState::hitboxesEnabled && !CounterState::hitbordersEnabled) || !m_player1) return;
+
+        float borderWidth = CounterState::hitbordersEnabled ? 2.2f : 1.0f;
+        float fillAlpha = CounterState::hitboxesEnabled ? 0.22f : 0.0f;
+
+        auto drawBox = [&](CCRect rect, ccColor4F color) {
+            CCPoint verts[4] = {
+                {rect.getMinX(), rect.getMinY()},
+                {rect.getMinX(), rect.getMaxY()},
+                {rect.getMaxX(), rect.getMaxY()},
+                {rect.getMaxX(), rect.getMinY()}
+            };
+            m_fields->m_hitboxDraw->drawPolygon(
+                verts, 4,
+                {color.r, color.g, color.b, fillAlpha},
+                borderWidth, color
+            );
+        };
+
+        drawBox(m_player1->getObjectRect(), {0.f, 1.f, 0.f, 1.f});
+        if (m_player2 && m_gameState.m_isDualMode) {
+            drawBox(m_player2->getObjectRect(), {0.f, 0.8f, 1.f, 1.f});
+        }
+
+        if (m_sections.empty()) return;
+        CCPoint pPos = m_player1->getPosition();
+        CCArrayExt<GameObject*> objects(m_objects);
+        for (auto* obj : objects) {
+            if (!obj || std::abs(obj->getPositionX() - pPos.x) > 300.f) continue;
+            if (obj->m_objectType == GameObjectType::Hazard || obj->m_objectType == GameObjectType::AnimatedHazard) {
+                drawBox(obj->getObjectRect(), {1.f, 0.15f, 0.15f, 0.95f});
+            } else if (obj->m_objectType == GameObjectType::Solid) {
+                drawBox(obj->getObjectRect(), {0.2f, 0.55f, 1.f, 0.85f});
+            }
+        }
+    }
+
+    void updateJadeClickCircles() {
+        if (!m_fields->m_jadeCircleDraw) return;
+        m_fields->m_jadeCircleDraw->clear();
+
+        for (const auto& marker : m_fields->m_jadeCircles) {
+            ccColor4F fillCol = marker.isPress
+                ? ccColor4F{1.f, 0.85f, 0.1f, 0.50f}
+                : ccColor4F{0.1f, 0.9f, 1.f, 0.45f};
+            ccColor4F ringCol = marker.isPress
+                ? ccColor4F{1.f, 0.9f, 0.2f, 0.95f}
+                : ccColor4F{0.2f, 0.95f, 1.f, 0.95f};
+
+            m_fields->m_jadeCircleDraw->drawDot(marker.pos, 6.5f, fillCol);
+            const int segs = 18;
+            CCPoint ring[segs];
+            for (int i = 0; i < segs; ++i) {
+                float angle = (2.f * 3.1415926f * i) / segs;
+                ring[i] = {marker.pos.x + std::cos(angle) * 9.5f, marker.pos.y + std::sin(angle) * 9.5f};
+            }
+            m_fields->m_jadeCircleDraw->drawPolygon(ring, segs, {0.f, 0.f, 0.f, 0.f}, 1.2f, ringCol);
+        }
+    }
+
+    void updateCounterDisplay() {
+        if (!m_fields->m_counterLabel) return;
+
+        double currentFrame = double(m_fields->m_physicsTick);
+
+        if (CounterState::mode == CounterMode::Watch) {
+            auto summary = CounterState::computeSummaryUpTo(
+                CounterState::savedClicks,
+                CounterState::playbackIndex
+            );
+            std::string text = fmt::format(
+                "[WATCH 240Hz] Frame: {:.0f} | C:{} R:{}\n{}",
+                currentFrame,
+                summary.totalPresses,
+                summary.totalReleases,
+                summary.formatRows()
+            );
+            m_fields->m_counterLabel->setString(text.c_str());
+        } else if (CounterState::mode == CounterMode::Record) {
+            double delta = currentFrame - m_fields->m_lastActionFrame;
+            std::string text = fmt::format(
+                "[REC 240Hz] C:{} R:{} | Frame: {:.0f} (+{:.0f}f)",
+                m_fields->m_pressCount,
+                m_fields->m_releaseCount,
+                currentFrame,
+                delta
+            );
+            m_fields->m_counterLabel->setString(text.c_str());
+        } else {
+            m_fields->m_counterLabel->setString(
+                fmt::format("240Hz | Frame: {:.0f} | C:{} R:{}",
+                currentFrame, m_fields->m_pressCount, m_fields->m_releaseCount).c_str()
+            );
+        }
+    }
+    void postUpdate(float dt) {
+        if (m_fields->m_stepperMenu) {
+            m_fields->m_stepperMenu->setVisible(CounterState::frameStepperEnabled);
+        }
+
+        if (CounterState::frameStepperEnabled) {
+            if (!CounterState::stepOneFrameRequested) {
+                updateHitboxesAndBorders();
+                updateJadeClickCircles();
+                return;
+            }
+            CounterState::stepOneFrameRequested = false;
+            dt = 1.f / 60.f;
+        }
+
+        PlayLayer::postUpdate(dt);
+        updateHitboxesAndBorders();
+        updateJadeClickCircles();
+    }
+
+    void storeCheckpoint(CheckpointObject* cp) {
+        PlayLayer::storeCheckpoint(cp);
+        m_fields->m_checkpointTicks.push_back(m_fields->m_physicsTick);
+    }
+
+    void removeCheckpoint(bool first) {
+        PlayLayer::removeCheckpoint(first);
+        if (!m_fields->m_checkpointTicks.empty()) {
+            if (first) {
+                m_fields->m_checkpointTicks.erase(m_fields->m_checkpointTicks.begin());
+            } else {
+                m_fields->m_checkpointTicks.pop_back();
+            }
+        }
+    }
+
+    void resetLevel() {
+        PlayLayer::resetLevel();
+
+        if (m_isPracticeMode && !m_fields->m_checkpointTicks.empty()) {
+            int cpTick = m_fields->m_checkpointTicks.back();
+            m_fields->m_physicsTick = cpTick;
+
+            if (CounterState::mode == CounterMode::Record) {
+                while (!CounterState::currentClicks.empty() &&
+                       CounterState::currentClicks.back().tick > cpTick) {
+                    CounterState::currentClicks.pop_back();
+                }
+                int presses = 0, releases = 0;
+                for (const auto& c : CounterState::currentClicks) {
+                    if (c.down) presses++; else releases++;
+                }
+                m_fields->m_pressCount = presses;
+                m_fields->m_releaseCount = releases;
+                m_fields->m_lastActionFrame = CounterState::currentClicks.empty()
+                    ? 0.0
+                    : CounterState::currentClicks.back().frame;
+                if (m_fields->m_jadeCircles.size() > CounterState::currentClicks.size()) {
+                    m_fields->m_jadeCircles.resize(CounterState::currentClicks.size());
+                }
+            }
+        } else {
+            m_fields->m_physicsTick = 0;
+            m_fields->m_lastActionFrame = 0.0;
+            m_fields->m_pressCount = 0;
+            m_fields->m_releaseCount = 0;
+            m_fields->m_checkpointTicks.clear();
+            m_fields->m_jadeCircles.clear();
+            CounterState::playbackIndex = 0;
+
+            if (CounterState::mode == CounterMode::Record) {
+                CounterState::currentClicks.clear();
+            }
+        }
+        updateCounterDisplay();
+    }
+
+    void levelComplete() {
+        PlayLayer::levelComplete();
+
+        if (CounterState::mode == CounterMode::Record && !CounterState::currentClicks.empty()) {
+            CounterState::savedClicks = CounterState::currentClicks;
+            CounterState::saveRecordingToMacros();
+            CounterState::mode = CounterMode::None;
+            Notification::create("Level beaten! Saved to macros folder.", NotificationIcon::Success)->show();
+        }
+    }
+
+    void onPhysicsTick() {
+        if (CounterState::mode == CounterMode::Watch) {
+            while (CounterState::playbackIndex < CounterState::savedClicks.size() &&
+                   CounterState::savedClicks[CounterState::playbackIndex].tick <= m_fields->m_physicsTick) {
+                const auto& action = CounterState::savedClicks[CounterState::playbackIndex];
+
+                if (CounterState::frameFixEnabled && m_player1) {
+                    m_player1->setPosition({action.x, action.y});
+                    m_player1->m_yVelocity = action.yVel;
+                    m_player1->setRotation(action.rotation);
+                }
+
+                if (m_player1) {
+                    m_fields->m_jadeCircles.push_back({{action.x, action.y}, action.down});
+                }
+
+                CounterState::isReplayingInput = true;
+                GJBaseGameLayer::handleButton(action.down, 1, true);
+                CounterState::isReplayingInput = false;
+
+                CounterState::playbackIndex++;
+            }
+        }
+        updateCounterDisplay();
+        m_fields->m_physicsTick++;
+    }
+
+    void handleInputEvent(bool down) {
+        if (CounterState::isReplayingInput) return;
+
+        double currentFrame = double(m_fields->m_physicsTick);
+
+        if (m_player1) {
+            m_fields->m_jadeCircles.push_back({m_player1->getPosition(), down});
+        }
+
+        if (CounterState::mode == CounterMode::Record && m_player1) {
+            CounterState::currentClicks.push_back({
+                m_fields->m_physicsTick,
+                currentFrame,
+                down,
+                m_player1->getPositionX(),
+                m_player1->getPositionY(),
+                m_player1->m_yVelocity,
+                m_player1->getRotation()
+            });
+        }
+
+        m_fields->m_lastActionFrame = currentFrame;
+        if (down) m_fields->m_pressCount++;
+        else m_fields->m_releaseCount++;
+        updateCounterDisplay();
+    }
+};
+
+class $modify(MyGameLayer, GJBaseGameLayer) {
+    void processCommands(float dt, bool isHalfTick, bool isLastTick) {
+        if (auto basePlay = typeinfo_cast<PlayLayer*>(this)) {
+            static_cast<MyPlayLayer*>(basePlay)->onPhysicsTick();
+        }
+        GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
+    }
+
+    void handleButton(bool down, int button, bool isPlayer1) {
+        if (CounterState::mode == CounterMode::Watch && !CounterState::isReplayingInput) {
+            return;
+        }
+        GJBaseGameLayer::handleButton(down, button, isPlayer1);
+
+        if (isPlayer1 && button == 1) {
+            if (auto basePlay = typeinfo_cast<PlayLayer*>(this)) {
+                static_cast<MyPlayLayer*>(basePlay)->handleInputEvent(down);
+            }
+        }
+    }
+};
+
+class DraggableADMMenu : public CCMenu {
+public:
+    bool m_isDragging = false;
+    CCPoint m_touchStart;
+    CCPoint m_menuStart;
+
+    static DraggableADMMenu* createWithItem(CCMenuItem* item) {
+        auto ret = new DraggableADMMenu();
+        if (ret && ret->initWithArray(CCArray::createWithObject(item))) {
+            ret->autorelease();
+            return ret;
+        }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+
+    bool ccTouchBegan(CCTouch* touch, CCEvent* event) override {
+        m_touchStart = touch->getLocation();
+        m_menuStart = this->getPosition();
+        m_isDragging = false;
+        return CCMenu::ccTouchBegan(touch, event);
+    }
+
+    void ccTouchMoved(CCTouch* touch, CCEvent* event) override {
+        CCPoint delta = touch->getLocation() - m_touchStart;
+        if (delta.getLength() > 6.f) {
+            m_isDragging = true;
+            CCPoint newPos = m_menuStart + delta;
+            this->setPosition(newPos);
+            CounterState::admPosX = newPos.x;
+            CounterState::admPosY = newPos.y;
+        }
+        if (!m_isDragging) {
+            CCMenu::ccTouchMoved(touch, event);
+        }
+    }
+
+    void ccTouchEnded(CCTouch* touch, CCEvent* event) override {
+        if (m_isDragging) {
+            Mod::get()->setSavedValue("adm-pos-x", CounterState::admPosX);
+            Mod::get()->setSavedValue("adm-pos-y", CounterState::admPosY);
+            m_pSelectedItem = nullptr;
+            m_eState = kCCMenuStateWaiting;
+        } else {
+            CCMenu::ccTouchEnded(touch, event);
+        }
+    }
+};
+
+class $modify(MyPauseLayer, PauseLayer) {
+    void customSetup() {
+        PauseLayer::customSetup();
+
+        CounterState::loadSettingsAndMacros();
+        auto winSize = CCDirector::sharedDirector()->getWinSize();
+
+        auto admLabel = CCLabelBMFont::create("ADM", "bigFont.fnt");
+        admLabel->setScale(0.42f);
+        auto spr = CircleButtonSprite::create(
+            admLabel,
+            CircleBaseColor::Green,
+            CircleBaseSize::Medium
+        );
+        spr->setScale(0.8f);
+
+        auto btn = CCMenuItemSpriteExtra::create(
+            spr,
+            this,
+            menu_selector(MyPauseLayer::onOpenCounterMenu)
+        );
+
+        auto menu = DraggableADMMenu::createWithItem(btn);
+        float startX = (CounterState::admPosX >= 0.f) ? CounterState::admPosX : (winSize.width - 42.f);
+        float startY = (CounterState::admPosY >= 0.f) ? CounterState::admPosY : (winSize.height - 110.f);
+        menu->setPosition({startX, startY});
+        menu->setZOrder(999);
+        this->addChild(menu);
+    }
+
+    void onOpenCounterMenu(CCObject*) {
+        CounterMenuPopup::create()->show();
+    }
+};
