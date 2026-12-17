@@ -181,7 +181,6 @@ namespace CounterState {
     }
 }
 
-class CounterMenuPopup : public geode::Popup {
 class NanGDAnalyzerHelper {
 public:
     static std::string buildNanGDReport(const RowCounts& counts) {
@@ -229,6 +228,7 @@ public:
         return badge;
     }
 };
+class CounterMenuPopup : public geode::Popup {
 protected:
     CCLabelBMFont* m_statusLabel = nullptr;
     CCMenuItemSpriteExtra* m_pauseAnalyzeBtn = nullptr;
@@ -379,7 +379,6 @@ protected:
         void showFinalAnalysisReport() {
         std::string report = NanGDAnalyzerHelper::buildNanGDReport(CounterState::savedAnalysisRows);
         FLAlertLayer::create("NanGD Frame Analysis", report, "OK")->show();
-    }
     }
 
     void onRecord(CCObject*) {
