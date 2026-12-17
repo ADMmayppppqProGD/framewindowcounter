@@ -5,7 +5,7 @@
 	},
 	"id": "custom.frame_counter",
 	"name": "Frame Window Counter",
-	"version": "v1.1.5",
+	"version": "1.2.0",
 	"developer": "ADMmayppppqPro",
 	"description": "Displays live frame and click timing data during gameplay.",
 	"settings": {
