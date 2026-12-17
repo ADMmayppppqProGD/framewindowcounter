@@ -895,7 +895,7 @@ class $modify(MyPlayLayer, PlayLayer) {
             CCPoint ring[segs];
             for (int i = 0; i < segs; ++i) {
                 float angle = (2.f * 3.1415926f * i) / segs;
-                ring[i] = {marker.pos.x + std::cos(angle) * 9.5f, marker.pos.y + std::sin(angle) * 9.5f};
+                ring[i] = CCPoint{marker.pos.x + std::cos(angle) * 9.5f, marker.pos.y + std::sin(angle) * 9.5f};
             }
             m_fields->m_jadeCircleDraw->drawPolygon(ring, segs, {0.f, 0.f, 0.f, 0.f}, 1.2f, ringCol);
         }
