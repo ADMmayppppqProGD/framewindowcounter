@@ -182,6 +182,53 @@ namespace CounterState {
 }
 
 class CounterMenuPopup : public geode::Popup {
+class NanGDAnalyzerHelper {
+public:
+    static std::string buildNanGDReport(const RowCounts& counts) {
+        int total = int(counts.deltas.size());
+        auto pct = [&](int count) -> double {
+            return total > 0 ? (double(count) * 100.0) / double(total) : 0.0;
+        };
+
+        double sum = 0.0;
+        for (double d : counts.deltas) sum += d;
+        double avg = total > 0 ? (sum / double(total)) : 0.0;
+
+        return fmt::format(
+            "[NanGD Analysis v1.2.0 | 240Hz (1)]\n"
+            "0-1f:   {} ({:.1f}%)\n"
+            "1-2f:   {} ({:.1f}%)\n"
+            "2-3f:   {} ({:.1f}%)\n"
+            "3-4f:   {} ({:.1f}%)\n"
+            "5-6f:   {} ({:.1f}%)\n"
+            "7-9f:   {} ({:.1f}%)\n"
+            "10-16f: {} ({:.1f}%)\n"
+            "Total Inputs: {} | Avg Gap: {:.2f}f",
+            counts.r0_1, pct(counts.r0_1),
+            counts.r1_2, pct(counts.r1_2),
+            counts.r2_3, pct(counts.r2_3),
+            counts.r3_4, pct(counts.r3_4),
+            counts.r5_6, pct(counts.r5_6),
+            counts.r7_9, pct(counts.r7_9),
+            counts.r10_16, pct(counts.r10_16),
+            total, avg
+        );
+    }
+
+    static CCNode* create240HzCircleBadge() {
+        auto badge = CCNode::create();
+        auto circle = CCDrawNode::create();
+        circle->drawDot({0.f, 0.f}, 11.f, {0.15f, 0.85f, 0.25f, 0.95f});
+        badge->addChild(circle);
+
+        auto numLabel = CCLabelBMFont::create("1", "goldFont.fnt");
+        numLabel->setScale(0.55f);
+        numLabel->setPosition({0.f, 1.f});
+        badge->addChild(numLabel);
+
+        return badge;
+    }
+};
 protected:
     CCLabelBMFont* m_statusLabel = nullptr;
     CCMenuItemSpriteExtra* m_pauseAnalyzeBtn = nullptr;
@@ -329,22 +376,10 @@ protected:
         }
     }
 
-    void showFinalAnalysisReport() {
-        const auto& counts = CounterState::savedAnalysisRows;
-        std::string details;
-        size_t showLimit = std::min<size_t>(counts.deltas.size(), 12);
-        for (size_t i = 0; i < showLimit; ++i) {
-            details += fmt::format("{:.2f}f", counts.deltas[i]);
-            if (i + 1 < showLimit) details += ", ";
-        }
-        if (counts.deltas.size() > showLimit) details += "...";
-
-        std::string report = fmt::format(
-            "{}\n\nFrames (0.01): {}",
-            counts.formatRows(),
-            details.empty() ? "0.00f" : details
-        );
-        FLAlertLayer::create("Analysis Complete", report, "OK")->show();
+        void showFinalAnalysisReport() {
+        std::string report = NanGDAnalyzerHelper::buildNanGDReport(CounterState::savedAnalysisRows);
+        FLAlertLayer::create("NanGD Frame Analysis", report, "OK")->show();
+    }
     }
 
     void onRecord(CCObject*) {
@@ -506,13 +541,18 @@ class $modify(MyPlayLayer, PlayLayer) {
         CounterState::loadRecordingFromMacros();
         auto winSize = CCDirector::sharedDirector()->getWinSize();
 
-        m_fields->m_counterLabel = CCLabelBMFont::create("", "chatFont.fnt");
+                m_fields->m_counterLabel = CCLabelBMFont::create("", "goldFont.fnt");
         m_fields->m_counterLabel->setAnchorPoint({0.f, 1.f});
         m_fields->m_counterLabel->setAlignment(kCCTextAlignmentLeft);
-        m_fields->m_counterLabel->setPosition({12.f, winSize.height - 35.f});
-        m_fields->m_counterLabel->setScale(0.65f);
+        m_fields->m_counterLabel->setPosition({34.f, winSize.height - 32.f});
+        m_fields->m_counterLabel->setScale(0.55f);
         m_fields->m_counterLabel->setZOrder(999);
         this->addChild(m_fields->m_counterLabel);
+
+        auto hzBadge = NanGDAnalyzerHelper::create240HzCircleBadge();
+        hzBadge->setPosition({18.f, winSize.height - 40.f});
+        hzBadge->setZOrder(999);
+        this->addChild(hzBadge);
 
         m_fields->m_hitboxDraw = CCDrawNode::create();
         m_fields->m_hitboxDraw->setZOrder(998);
